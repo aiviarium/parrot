@@ -6,6 +6,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Event, Item, Request, Session, Turn } from "@aiviarium/parrot-api"
+import type { Provider } from "../src/provider"
 import { type FakeOptions, FakeProvider } from "../src/providers/fake"
 import { Runtime } from "../src/runtime"
 import { MemoryStore, type Store } from "../src/store"
@@ -29,13 +30,14 @@ export function folder(): string {
 
 export function setup(o: { fake?: FakeOptions; store?: Store } = {}) {
   const fake = new FakeProvider(o.fake)
-  const runtime = new Runtime({
-    providers: [fake],
-    store: o.store ?? new MemoryStore(),
-    workspace: async (path) => ({ path, worktree: false }),
-  })
+  return { fake, ...runtimeWith([fake], o.store) }
+}
+
+/** A runtime on the given providers, closed after the test, and a folder to work in. */
+export function runtimeWith(providers: Provider[], store: Store = new MemoryStore()) {
+  const runtime = new Runtime({ providers, store, workspace: async (path) => ({ path, worktree: false }) })
   runtimes.push(runtime)
-  return { fake, runtime, cwd: folder() }
+  return { runtime, cwd: folder() }
 }
 
 /** Rejects when the promise takes longer than the deadline. */

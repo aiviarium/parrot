@@ -3,7 +3,10 @@
 // it, so tests are deterministic and need no model. Plain Node (18+, no dependencies).
 //
 // A message is read as directives in double brackets; text outside them is ignored. Without any, the
-// answer is "You said: <message>".
+// answer is "You said: <message>". A message that arrives while a turn runs joins it at its next step and is
+// answered "Steered: <message>" in the same turn, as the real CLI takes it. With --replay-user-messages each
+// message is echoed back when it is taken. The JSONL transcript gets the prompts, the content blocks, the tool
+// results and a `turn_duration` line at the end of each turn, as the real one does.
 //
 //   [[text:Hello there]]           streams the text, word by word
 //   [[slow:40]]                    waits 40 ms between streamed words from here on
@@ -14,7 +17,9 @@
 //   [[question:Tea or coffee?|Tea|Coffee]]  asks with AskUserQuestion, then says what was picked
 //   [[plan:1. Do this\n2. Then that]]  proposes a plan with ExitPlanMode
 //   [[sleep:2000]]                 waits (an interrupt ends the turn)
+//   [[hold]]                       waits until a message steers the turn or an interrupt ends it
 //   [[recall]]                     says what was said before in this CLI session (to test resume)
+//   [[args]]                       says the command-line arguments it was started with
 //   [[crash]]                      exits with status 3 in the middle of the turn
 //   [[fail:Overloaded]]            ends the turn with an error result
 import { execSync } from "node:child_process"
@@ -31,6 +36,7 @@ const arg = (name) => {
 }
 const resumed = arg("--resume")
 const sessionId = resumed ?? arg("--session-id") ?? randomUUID()
+const replay = args.includes("--replay-user-messages")
 let mode = arg("--permission-mode") ?? "default"
 let model = arg("--model") ?? "fake-default"
 const mcpConfig = (() => {
@@ -44,19 +50,6 @@ const mcpConfig = (() => {
 const home = process.env.FAKE_CLAUDE_HOME ?? join(tmpdir(), "fake-claude")
 const transcriptFile = join(home, `${sessionId}.json`)
 let transcript = []
-if (resumed) {
-  try {
-    transcript = JSON.parse(readFileSync(transcriptFile, "utf8"))
-  } catch {
-    process.stderr.write(`No conversation found with session ID: ${resumed}\n`)
-    process.exit(1)
-  }
-}
-function saveTranscript() {
-  mkdirSync(home, { recursive: true })
-  writeFileSync(transcriptFile, JSON.stringify(transcript))
-}
-
 // The JSONL transcript the real CLI writes in either mode (the terminal half's reader follows it there).
 const jsonl = join(
   process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
@@ -64,6 +57,29 @@ const jsonl = join(
   process.cwd().replace(/[^a-zA-Z0-9]/g, "-"),
   `${sessionId}.jsonl`,
 )
+if (resumed) {
+  try {
+    transcript = JSON.parse(readFileSync(transcriptFile, "utf8"))
+  } catch {
+    // A session another program recorded: its prompts are in its JSONL transcript.
+    try {
+      transcript = readFileSync(jsonl, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l))
+        .filter((m) => m.type === "user" && typeof m.message?.content === "string")
+        .map((m) => m.message.content)
+    } catch {
+      process.stderr.write(`No conversation found with session ID: ${resumed}\n`)
+      process.exit(1)
+    }
+  }
+}
+function saveTranscript() {
+  mkdirSync(home, { recursive: true })
+  writeFileSync(transcriptFile, JSON.stringify(transcript))
+}
+
 let parentUuid = null
 function record(entry) {
   const uuid = randomUUID()
@@ -80,7 +96,7 @@ function record(entry) {
 
 const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-let turn = null // { interrupted }
+let turn = null // { interrupted, steers: [], wake }
 const waiting = new Map() // our control requests to the host
 const queue = []
 let busy = false
@@ -198,19 +214,52 @@ function toolUse(name, input) {
     session_id: sessionId,
     parent_tool_use_id: null,
   })
+  record({
+    type: "assistant",
+    message: {
+      id: msg,
+      role: "assistant",
+      content: [{ type: "tool_use", id, name, input }],
+      stop_reason: "tool_use",
+    },
+  })
   return id
 }
 
 function toolResult(id, content, isError = false) {
-  out({
-    type: "user",
-    message: {
-      role: "user",
-      content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }],
-    },
-    session_id: sessionId,
-    parent_tool_use_id: null,
-  })
+  const message = {
+    role: "user",
+    content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }],
+  }
+  out({ type: "user", message, session_id: sessionId, parent_tool_use_id: null })
+  record({ type: "user", message })
+}
+
+/** Takes a message: echoes it with --replay-user-messages, and writes it to the transcripts. */
+function take(text) {
+  if (replay)
+    out({
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text }] },
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      uuid: randomUUID(),
+      isReplay: true,
+    })
+  transcript.push(text)
+  saveTranscript()
+  record({ type: "user", message: { role: "user", content: text } })
+}
+
+/** Answers the messages that joined the turn since its last step. */
+async function steered(delay) {
+  const said = []
+  while (turn.steers.length && !turn.interrupted) {
+    const text = turn.steers.shift()
+    take(text)
+    said.push(await streamText(`Steered: ${text}`, delay))
+  }
+  return said
 }
 
 const mcpSession = { initialized: false, id: 0 }
@@ -260,16 +309,15 @@ function needsAsk(kind) {
 }
 
 async function runTurn(text) {
-  turn = { interrupted: false }
+  turn = { interrupted: false, steers: [], wake: null }
   init()
-  transcript.push(text)
-  saveTranscript()
-  record({ type: "user", message: { role: "user", content: text } })
+  take(text)
   const said = []
   let delay = 0
   const directives = [...text.matchAll(/\[\[(\w+)(?::([\s\S]*?))?\]\]/g)]
   if (!directives.length) said.push(await streamText(`You said: ${text}`, delay))
   for (const [, op, rawArg] of directives) {
+    said.push(...(await steered(delay)))
     if (turn.interrupted) break
     const a = (rawArg ?? "").replace(/\\n/g, "\n")
     switch (op) {
@@ -396,6 +444,9 @@ async function runTurn(text) {
         while (Date.now() < until && !turn.interrupted) await sleep(25)
         break
       }
+      case "hold":
+        while (!turn.steers.length && !turn.interrupted) await new Promise((r) => (turn.wake = r))
+        break
       case "recall":
         said.push(
           await streamText(
@@ -404,11 +455,15 @@ async function runTurn(text) {
           ),
         )
         break
+      case "args":
+        said.push(await streamText(`Args: ${args.join(" ")}`, delay))
+        break
       case "crash":
         process.stderr.write("fake-claude: crashing as asked\n")
         process.exit(3)
         break
       case "fail":
+        record({ type: "system", subtype: "turn_duration", durationMs: 1 })
         out({
           type: "result",
           subtype: "error_during_execution",
@@ -422,7 +477,14 @@ async function runTurn(text) {
         return
     }
   }
+  said.push(...(await steered(delay)))
   const interrupted = turn.interrupted
+  if (interrupted)
+    record({
+      type: "user",
+      message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] },
+    })
+  else record({ type: "system", subtype: "turn_duration", durationMs: 1 })
   out({
     type: "result",
     subtype: interrupted ? "error_during_execution" : "success",
@@ -479,7 +541,10 @@ rl.on("line", (line) => {
         claude_code_version: "fake",
       })
     } else if (r.subtype === "interrupt") {
-      if (turn) turn.interrupted = true
+      if (turn) {
+        turn.interrupted = true
+        turn.wake?.()
+      }
       for (const [id, resolve] of waiting) {
         out({ type: "control_cancel_request", request_id: id })
         resolve({ behavior: "deny", message: "interrupted" })
@@ -518,8 +583,14 @@ rl.on("line", (line) => {
             .filter((c) => c.type === "text")
             .map((c) => c.text)
             .join("\n")
-    queue.push(text)
-    pump()
+    // A message while a turn runs joins it; otherwise it starts the next turn.
+    if (turn && !turn.interrupted) {
+      turn.steers.push(text)
+      turn.wake?.()
+    } else {
+      queue.push(text)
+      pump()
+    }
   }
 })
 rl.on("close", async () => {

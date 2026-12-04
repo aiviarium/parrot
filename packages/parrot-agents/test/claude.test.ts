@@ -1,92 +1,60 @@
-// The stream-json translation, fed lines shaped like those Claude Code 2.1.325 sent in a real run (a
-// turn with a streamed answer, a Bash permission prompt, AskUserQuestion, a result with usage).
+// The stream-json translation, fed lines shaped like those Claude Code sends (a turn with a streamed answer,
+// a Bash permission prompt, AskUserQuestion, ExitPlanMode, a result with usage).
 import { describe, expect, test } from "bun:test"
-import { ClaudeProtocol, type Reporter } from "../src/claude"
+import { type ClaudeOffer, ClaudeProtocol, unifiedDiff } from "../src/claude"
+import type { TurnEnd } from "../src/sink"
+import { recordingSink } from "./sink"
 
-function record() {
-  const events: Array<[string, ...unknown[]]> = []
+function setup(opts: { onTurnEnd?: (e: TurnEnd) => void; onReplay?: () => void } = {}) {
+  const sink = recordingSink()
   const written: any[] = []
-  const r: Reporter = {
-    item: (i) => events.push(["item", i]),
-    delta: (id, text, field) => events.push(["delta", id, text, field]),
-    patch: (id, p) => events.push(["patch", id, p]),
-    state: (s) => events.push(["state", s]),
-    meta: (m) => events.push(["meta", m]),
-    turnEnd: (e) => events.push(["turnEnd", e]),
+  const offers: ClaudeOffer[] = []
+  const p = new ClaudeProtocol(sink, (l) => written.push(JSON.parse(l)), {
+    ...opts,
+    onOffer: (o) => offers.push(o),
+  })
+  const lines = (...ms: object[]) => {
+    for (const m of ms) p.line(JSON.stringify(m))
   }
-  const p = new ClaudeProtocol(r, (l) => written.push(JSON.parse(l)), { resume: true, steer: true } as any)
-  return { p, events, written }
+  return { p, sink, written, offers, lines }
 }
 
 const sid = "05fd0190-777c-45a1-811f-5f46a4acfa5d"
-const lines = (p: ClaudeProtocol, ...ms: object[]) => {
-  for (const m of ms) p.line(JSON.stringify(m))
-}
+const ev = (event: object) => ({ type: "stream_event", event, parent_tool_use_id: null })
+const assistant = (id: string, ...content: object[]) => ({
+  type: "assistant",
+  message: { id, role: "assistant", content },
+  parent_tool_use_id: null,
+})
+const toolResult = (id: string, content: string, isError = false) => ({
+  type: "user",
+  message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content, is_error: isError }] },
+  parent_tool_use_id: null,
+})
+const canUse = (id: string, tool: string, input: object, extra: object = {}) => ({
+  type: "control_request",
+  request_id: id,
+  request: { subtype: "can_use_tool", tool_name: tool, input, ...extra },
+})
 
 describe("ClaudeProtocol", () => {
-  test("a thinking block without text (a transcript keeps only its signature) shows nothing", () => {
-    const { p, events } = record()
-    lines(p, {
-      type: "assistant",
-      message: {
-        id: "msg_t",
-        role: "assistant",
-        content: [{ type: "thinking", thinking: "", signature: "abc" }],
-      },
-      parent_tool_use_id: null,
-    })
-    lines(p, {
-      type: "assistant",
-      message: { id: "msg_t", role: "assistant", content: [{ type: "text", text: "Heron." }] },
-      parent_tool_use_id: null,
-    })
-    const items = events.filter((e) => e[0] === "item").map((e) => e[1] as { kind: string; text?: string })
-    expect(items.map((i) => i.kind)).toEqual(["assistant"])
-    expect(items[0]?.text).toBe("Heron.")
-  })
-
-  test("a streamed answer becomes one assistant item, replaced by the whole block", () => {
-    const { p, events } = record()
+  test("a streamed answer is one assistant item, replaced by the whole block", () => {
+    const { lines, sink, offers } = setup()
     lines(
-      p,
       {
         type: "system",
         subtype: "init",
         session_id: sid,
         model: "claude-haiku-5-5",
-        permissionMode: "default",
+        permissionMode: "manual",
         skills: ["research"],
         slash_commands: ["review", "research"],
       },
-      {
-        type: "stream_event",
-        event: { type: "message_start", message: { id: "msg_1", content: [] } },
-        parent_tool_use_id: null,
-      },
-      {
-        type: "stream_event",
-        event: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-        parent_tool_use_id: null,
-      },
-      {
-        type: "stream_event",
-        event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "p" } },
-        parent_tool_use_id: null,
-      },
-      {
-        type: "stream_event",
-        event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ong" } },
-        parent_tool_use_id: null,
-      },
-      {
-        type: "assistant",
-        message: {
-          id: "msg_1",
-          content: [{ type: "text", text: "pong" }],
-          usage: { input_tokens: 2, output_tokens: 4 },
-        },
-        parent_tool_use_id: null,
-      },
+      ev({ type: "message_start", message: { id: "msg_1", content: [] } }),
+      ev({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+      ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "p" } }),
+      ev({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ong" } }),
+      assistant("msg_1", { type: "text", text: "pong" }),
       {
         type: "result",
         subtype: "success",
@@ -101,65 +69,170 @@ describe("ClaudeProtocol", () => {
         modelUsage: { "claude-haiku-5-5": { contextWindow: 1000000 } },
       },
     )
-    const meta = events.find((e) => e[0] === "meta")![1] as any
-    expect(meta.cliSession).toBe(sid)
-    expect(meta.model).toBe("claude-haiku-5-5")
-    expect(meta.capabilities.skills.map((s: any) => s.name)).toEqual(["research"])
-    expect(meta.capabilities.commands.map((s: any) => s.name)).toEqual(["review"])
-    const items = events.filter((e) => e[0] === "item").map((e) => e[1] as any)
-    expect(items.map((i) => [i.id, i.kind, i.text, i.streaming])).toEqual([
-      ["msg_1:t1", "assistant", "", true],
-      ["msg_1:t1", "assistant", "pong", false],
+    expect(sink.nativeRef).toEqual({ id: sid })
+    expect(sink.seen).toEqual({ model: "claude-haiku-5-5", mode: "manual" })
+    expect(offers.at(-1)!.commands).toEqual([
+      { name: "review", kind: "command" },
+      { name: "research", kind: "skill" },
     ])
-    expect(events.filter((e) => e[0] === "delta").map((e) => e[2])).toEqual(["p", "ong"])
-    const usage = events.filter((e) => e[0] === "meta").pop()![1] as any
-    expect(usage.usage.costUsd).toBe(0.003)
-    expect(usage.usage.contextWindow).toBe(1000000)
-    expect(events[events.length - 1]).toEqual(["turnEnd", undefined])
+    expect(sink.events.filter((e) => e[0] === "delta").map((e) => e[3])).toEqual(["p", "ong"])
+    expect(sink.items.get("msg_1:t1")).toEqual({
+      body: { variant: "assistant", value: { text: "pong" } },
+      streaming: false,
+    })
+    expect(sink.lastUsage).toMatchObject({
+      inputTokens: 2,
+      cacheReadTokens: 25990,
+      costUsd: 0.003,
+      contextWindow: 1000000,
+    })
+    expect(sink.ends).toEqual([
+      {
+        status: "completed",
+        stop: "end",
+        usage: {
+          inputTokens: 2,
+          outputTokens: 4,
+          cacheReadTokens: 25990,
+          cacheWriteTokens: 14735,
+          contextTokens: 40727,
+          costUsd: 0.003,
+          contextWindow: 1000000,
+        },
+      },
+    ])
   })
 
-  test("a permission prompt is an approval; the answer goes back as a control response", () => {
-    const { p, events, written } = record()
+  test("a thinking block without text, as a transcript keeps it, shows nothing", () => {
+    const { lines, sink } = setup()
     lines(
-      p,
+      assistant("msg_t", { type: "thinking", thinking: "", signature: "abc" }),
+      assistant("msg_t", { type: "text", text: "Heron." }),
+    )
+    expect([...sink.items.keys()]).toEqual(["msg_t:t1"])
+  })
+
+  test("tool calls show as commands, file changes, web, subagents, plans and tools", () => {
+    const { lines, sink } = setup()
+    lines(
+      assistant(
+        "msg_x",
+        { type: "tool_use", id: "t_bash", name: "Bash", input: { command: "ls", description: "List" } },
+        {
+          type: "tool_use",
+          id: "t_edit",
+          name: "Edit",
+          input: { file_path: "/s/a.ts", old_string: "a\nb", new_string: "a\nc" },
+        },
+        { type: "tool_use", id: "t_web", name: "WebFetch", input: { url: "https://example.com/x" } },
+        {
+          type: "tool_use",
+          id: "t_task",
+          name: "Task",
+          input: { description: "Look around", prompt: "..." },
+        },
+        {
+          type: "tool_use",
+          id: "t_todo",
+          name: "TodoWrite",
+          input: {
+            todos: [
+              { content: "One", status: "completed" },
+              { content: "Two", status: "in_progress" },
+            ],
+          },
+        },
+        { type: "tool_use", id: "t_mcp", name: "mcp__notes__search", input: { q: "x" } },
+      ),
       {
-        type: "assistant",
-        message: {
-          id: "msg_2",
-          content: [
-            {
-              type: "tool_use",
-              id: "toolu_1",
-              name: "Bash",
-              input: { command: "touch hello.txt", description: "Create hello.txt" },
-            },
+        ...assistant("msg_sub", {
+          type: "tool_use",
+          id: "t_sub",
+          name: "Read",
+          input: { file_path: "/s/b" },
+        }),
+        parent_tool_use_id: "t_task",
+      },
+      toolResult("t_bash", "a.ts\n"),
+      toolResult("t_mcp", "not found", true),
+      toolResult("t_todo", "ok"),
+    )
+    expect(sink.items.get("t_bash")!.body).toEqual({
+      variant: "command",
+      value: { command: "ls", status: "completed", output: "a.ts\n" },
+    })
+    expect(sink.items.get("t_edit")!.body).toEqual({
+      variant: "fileChange",
+      value: {
+        changes: [{ path: "/s/a.ts", op: "modify", diff: unifiedDiff("/s/a.ts", "a\nb", "a\nc") }],
+        status: "running",
+      },
+    })
+    expect(sink.items.get("t_web")!.body).toEqual({
+      variant: "web",
+      value: { url: "https://example.com/x", status: "running" },
+    })
+    expect(sink.items.get("t_task")!.body).toEqual({
+      variant: "subagent",
+      value: { title: "Look around", status: "running" },
+    })
+    expect(sink.items.get("t_todo")!.body).toEqual({
+      variant: "plan",
+      value: {
+        steps: [
+          { text: "One", status: "completed" },
+          { text: "Two", status: "inProgress" },
+        ],
+        status: "draft",
+      },
+    })
+    expect(sink.items.get("t_mcp")!.body).toEqual({
+      variant: "tool",
+      value: {
+        name: "search",
+        title: "notes: search",
+        input: '{"q":"x"}',
+        status: "failed",
+        output: "not found",
+        server: "notes",
+      },
+    })
+    expect(sink.items.get("t_sub")).toMatchObject({
+      parent: "t_task",
+      body: { variant: "tool", value: { name: "Read" } },
+    })
+  })
+
+  test("a permission prompt is an approval, and the answer goes back as a control response", () => {
+    const { lines, sink, p, written } = setup()
+    const input = { command: "touch hello.txt", description: "Create hello.txt" }
+    lines(
+      assistant("msg_2", { type: "tool_use", id: "toolu_1", name: "Bash", input }),
+      canUse("req-1", "Bash", input, {
+        description: "Create hello.txt",
+        permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
+        tool_use_id: "toolu_1",
+      }),
+    )
+    expect(sink.requests.get("req-1")).toEqual({
+      open: true,
+      item: "toolu_1",
+      body: {
+        variant: "approval",
+        value: {
+          title: "Run a command",
+          detail: "Create hello.txt",
+          subject: { kind: "command", tool: "Bash", command: "touch hello.txt", paths: [] },
+          choices: [
+            { id: "allow", label: "Allow", intent: "allow", scope: "once" },
+            { id: "allowSession", label: "Allow for this session", intent: "allow", scope: "session" },
+            { id: "deny", label: "Deny", intent: "deny", scope: "once" },
           ],
         },
-        parent_tool_use_id: null,
       },
-      {
-        type: "control_request",
-        request_id: "req-1",
-        request: {
-          subtype: "can_use_tool",
-          tool_name: "Bash",
-          input: { command: "touch hello.txt", description: "Create hello.txt" },
-          description: "Create hello.txt",
-          permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
-          tool_use_id: "toolu_1",
-        },
-      },
-    )
-    const approval = events.find((e) => e[0] === "item" && (e[1] as any).kind === "approval")![1] as any
-    expect(approval).toMatchObject({
-      id: "req-1",
-      tool: "Bash",
-      status: "pending",
-      items: ["touch hello.txt"],
-      canAllowSession: true,
     })
-    expect(approval.summary).toContain("Create hello.txt")
-    expect(p.answer("req-1", { action: "allow" })).toBe(true)
+    expect(sink.items.get("toolu_1")!.body.value).toMatchObject({ status: "pending" })
+    expect(p.answer("req-1", { choice: "allowSession", answers: [] })).toBe(true)
     expect(written.pop()).toEqual({
       type: "control_response",
       response: {
@@ -167,107 +240,145 @@ describe("ClaudeProtocol", () => {
         request_id: "req-1",
         response: {
           behavior: "allow",
-          updatedInput: { command: "touch hello.txt", description: "Create hello.txt" },
+          updatedInput: input,
+          updatedPermissions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }],
         },
       },
     })
-    expect(p.answer("req-1", { action: "allow" })).toBe(false)
-    lines(p, {
-      type: "user",
-      message: {
-        role: "user",
-        content: [
+    expect(sink.items.get("toolu_1")!.body.value).toMatchObject({ status: "running" })
+    expect(p.answer("req-1", { choice: "allow", answers: [] })).toBe(false)
+    lines(toolResult("toolu_1", "(Bash completed with no output)"))
+    expect(sink.items.get("toolu_1")!.body.value).toMatchObject({
+      status: "completed",
+      output: "(Bash completed with no output)",
+    })
+  })
+
+  test("a denial carries a message, and the call it declined says so", () => {
+    const { lines, sink, p, written } = setup()
+    const input = { file_path: "/x/a.txt", content: "hi" }
+    lines(
+      assistant("m", { type: "tool_use", id: "tw", name: "Write", input }),
+      canUse("w1", "Write", input, { tool_use_id: "tw" }),
+    )
+    expect(sink.requests.get("w1")!.body.value).toMatchObject({
+      subject: { kind: "files", paths: ["/x/a.txt"] },
+    })
+    p.answer("w1", { choice: "deny", answers: [], text: "Not that file" })
+    expect(written.pop().response.response).toEqual({ behavior: "deny", message: "Not that file" })
+    lines(toolResult("tw", "The user doesn't want to proceed", true))
+    expect(sink.items.get("tw")!.body.value).toMatchObject({ status: "declined" })
+  })
+
+  test("AskUserQuestion is questions, answered by question id", () => {
+    const { lines, sink, p, written } = setup()
+    const input = {
+      questions: [
+        {
+          question: "Tea or coffee?",
+          header: "Drink",
+          options: [{ label: "Tea" }, { label: "Coffee" }],
+          multiSelect: false,
+        },
+      ],
+    }
+    lines(
+      assistant("m", { type: "tool_use", id: "tq", name: "AskUserQuestion", input }),
+      canUse("q1", "AskUserQuestion", input, { tool_use_id: "tq" }),
+    )
+    expect(sink.items.has("tq")).toBe(false)
+    expect(sink.requests.get("q1")!.body).toEqual({
+      variant: "question",
+      value: {
+        questions: [
           {
-            tool_use_id: "toolu_1",
-            type: "tool_result",
-            content: "(Bash completed with no output)",
-            is_error: false,
+            id: "q0",
+            text: "Tea or coffee?",
+            header: "Drink",
+            options: [{ label: "Tea" }, { label: "Coffee" }],
+            multiple: false,
+            free: true,
           },
         ],
       },
-      parent_tool_use_id: null,
     })
-    expect(events.pop()).toEqual([
-      "patch",
-      "toolu_1",
-      { status: "ok", output: "(Bash completed with no output)" },
-    ])
-  })
-
-  test("a denial carries a message; AskUserQuestion answers carry the answers", () => {
-    const { p, events, written } = record()
-    lines(p, {
-      type: "control_request",
-      request_id: "q1",
-      request: {
-        subtype: "can_use_tool",
-        tool_name: "AskUserQuestion",
-        input: {
-          questions: [
-            {
-              question: "Tea or coffee?",
-              header: "Drink",
-              options: [{ label: "Tea" }, { label: "Coffee" }],
-              multiSelect: false,
-            },
-          ],
-        },
-        tool_use_id: "toolu_q",
-        requires_user_interaction: true,
-      },
-    })
-    const q = events.find((e) => e[0] === "item")![1] as any
-    expect(q.kind).toBe("question")
-    expect(q.questions[0].options.map((o: any) => o.label)).toEqual(["Tea", "Coffee"])
-    p.answer("q1", { answers: { "Tea or coffee?": "Tea" } })
+    p.answer("q1", { answers: [{ question: "q0", values: ["Tea"] }] })
     expect(written.pop().response.response).toEqual({
       behavior: "allow",
-      updatedInput: {
-        questions: q.questions.map((x: any) => ({
-          ...x,
-          options: x.options.map((o: any) => ({ label: o.label })),
-        })),
-        answers: { "Tea or coffee?": "Tea" },
-      },
+      updatedInput: { ...input, answers: { "Tea or coffee?": "Tea" } },
     })
-    lines(p, {
-      type: "control_request",
-      request_id: "w1",
-      request: {
-        subtype: "can_use_tool",
-        tool_name: "Write",
-        input: { file_path: "/x/a.txt", content: "hi" },
-      },
-    })
-    p.answer("w1", { action: "deny", message: "Not that file" })
-    expect(written.pop().response.response).toEqual({ behavior: "deny", message: "Not that file" })
   })
 
-  test("ExitPlanMode is a plan with an approval; an unknown control request is refused", () => {
-    const { p, events, written } = record()
-    lines(p, {
-      type: "control_request",
-      request_id: "pl",
-      request: { subtype: "can_use_tool", tool_name: "ExitPlanMode", input: { plan: "1. Read\n2. Write" } },
+  test("ExitPlanMode proposes a plan, and starting on it accepts the plan", () => {
+    const { lines, sink, p, written } = setup()
+    const input = { plan: "1. Read\n2. Write" }
+    lines(
+      assistant("m", { type: "tool_use", id: "tp", name: "ExitPlanMode", input }),
+      canUse("pl", "ExitPlanMode", input, { tool_use_id: "tp" }),
+    )
+    expect(sink.items.get("tp")!.body).toEqual({
+      variant: "plan",
+      value: { steps: [], text: "1. Read\n2. Write", status: "proposed" },
     })
-    const kinds = events.filter((e) => e[0] === "item").map((e) => (e[1] as any).kind)
-    expect(kinds).toEqual(["plan", "approval"])
-    p.answer("pl", { action: "allow" })
-    expect(
-      events.some((e) => e[0] === "patch" && e[1] === "plan-pl" && (e[2] as any).status === "approved"),
-    ).toBe(true)
-    lines(p, { type: "control_request", request_id: "h", request: { subtype: "hook_callback" } })
+    expect(sink.requests.get("pl")).toMatchObject({
+      item: "tp",
+      body: { value: { subject: { kind: "plan" } } },
+    })
+    p.answer("pl", { choice: "allow", answers: [] })
+    expect(sink.items.get("tp")!.body.value).toMatchObject({ status: "accepted" })
+    lines(toolResult("tp", "The user approved the plan"))
+    expect(sink.items.get("tp")!.body.value).toMatchObject({ status: "accepted" })
+    lines({ type: "control_request", request_id: "h", request: { subtype: "hook_callback" } })
     expect(written.pop().response.subtype).toBe("error")
   })
 
-  test("a user message puts mentioned entities first", () => {
-    const { p } = record()
+  test("the end of a turn withdraws what it left open; an interrupt and a failure say so", () => {
+    const ends: TurnEnd[] = []
+    const { lines, sink } = setup({ onTurnEnd: (e) => ends.push(e) })
+    lines(canUse("r", "Bash", { command: "x" }), {
+      type: "result",
+      subtype: "error_during_execution",
+      is_error: true,
+      terminal_reason: "interrupted",
+    })
+    expect(sink.requests.get("r")!.open).toBe(false)
+    lines({ type: "result", subtype: "error_max_turns", is_error: true, result: "Too many turns" })
+    expect(ends.map((e) => [e.status, e.stop, e.error])).toEqual([
+      ["interrupted", "cancelled", undefined],
+      ["failed", "error_max_turns", "Too many turns"],
+    ])
+    expect(sink.ends).toEqual([])
+  })
+
+  test("a replayed prompt is reported, a cancelled request withdrawn", () => {
+    let replays = 0
+    const { lines, sink } = setup({ onReplay: () => replays++ })
+    lines(
+      {
+        type: "user",
+        message: { role: "user", content: [{ type: "text", text: "hi" }] },
+        parent_tool_use_id: null,
+      },
+      canUse("c", "Bash", { command: "x" }),
+      { type: "control_cancel_request", request_id: "c" },
+    )
+    expect(replays).toBe(1)
+    expect(sink.requests.get("c")!.open).toBe(false)
+  })
+
+  test("a user message puts the context first and the files after the text", () => {
+    const { p } = setup()
     p.sessionId = sid
     const m = JSON.parse(
-      p.userMessage({ text: "Summarise it", context: [{ uri: "note://1", title: "Plan", text: "Ship it" }] }),
+      p.userMessage({
+        text: "Summarise it",
+        context: [{ uri: "note://1", title: "Plan", text: "Ship it" }],
+        attachments: [{ name: "a.png", contentType: "image/png", data: new Uint8Array([1, 2, 3]) }],
+      }),
     )
     expect(m.message.content).toEqual([
       { type: "text", text: '<context uri="note://1" title="Plan">\nShip it\n</context>' },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AQID" } },
       { type: "text", text: "Summarise it" },
     ])
     expect(m.session_id).toBe(sid)

@@ -9,8 +9,8 @@ The Rust runtime that came before is at the tag `rust-final`.
 | Path | What it is |
 | --- | --- |
 | `packages/parrot-api/` | `@aiviarium/parrot-api`, what clients depend on. `definition/agents.ts` defines the interface with the builder in `definition/idl.ts`. `src/generated.ts`, `interfaces/` and `../../docs/reference/interface.md` are generated from it. `src/client.ts` has the typed client and the helpers to find facets |
-| `packages/parrot-service/` | `@aiviarium/parrot-service`, the service. `runtime.ts` holds every session and `session.ts` one session. `provider.ts` is the contract with providers, and `providers/` holds them, the fake one among them. `facet.ts` serves the runtime as a Sparrow facet, `serve.ts` connects it to a hub or a parent process, and `cli.ts` is the `parrot` command. `store.ts` and `sqlite.ts` keep sessions, and `tail.ts` follows transcripts |
-| `packages/parrot-agents/` | `@aiviarium/parrot-agents`: translators for the CLIs' wire protocols and transcripts in `src/`, and fake CLIs in `fake/` |
+| `packages/parrot-service/` | `@aiviarium/parrot-service`, the service. `runtime.ts` holds every session and `session.ts` one session. `provider.ts` is the contract with providers, and `providers/` holds them, the fake one among them. `cli-process.ts` runs a CLI as a child process. `facet.ts` serves the runtime as a Sparrow facet, `serve.ts` connects it to a hub or a parent process, and `cli.ts` is the `parrot` command. `store.ts` and `sqlite.ts` keep sessions, and `tail.ts` follows transcripts |
+| `packages/parrot-agents/` | `@aiviarium/parrot-agents`: translators for the CLIs' wire protocols and transcripts in `src/`, reporting to the `Sink` in `src/sink.ts`, and fake CLIs in `fake/` |
 | `deps/sparrow/` | Sparrow, a pinned submodule. Its TypeScript package is a workspace member that `bun install` builds, and `scripts/test-hub.sh` builds its Go hub |
 | `scripts/` | `test-hub.sh`, the tests on the reference hub |
 | `site/` | The documentation site, following aiviarium/docs-base. `site/AGENTS.md` says how it is built |
@@ -36,7 +36,7 @@ npm run check   # typecheck, lint, link check and build
 
 Clone with `--recurse-submodules`, or run `git submodule update --init`, before `bun install`. To move to another Sparrow commit, check it out in `deps/sparrow` and commit the submodule.
 
-`bun run test` takes about 2 seconds, and `scripts/test-hub.sh` about the same with a warm Go build cache. CI runs the TypeScript and hub jobs side by side for a change to `packages/`, `deps/`, `scripts/` or the Bun and Biome files at the root. It builds the documentation site for a change to `docs/` or `site/`, and a change to Markdown alone runs only Vale. Started by hand, CI runs everything.
+`bun run test` takes about 5 seconds, most of it starting fake CLIs, and `scripts/test-hub.sh` about 2 with a warm Go build cache. CI runs the TypeScript and hub jobs side by side for a change to `packages/`, `deps/`, `scripts/` or the Bun and Biome files at the root. It builds the documentation site for a change to `docs/` or `site/`, and a change to Markdown alone runs only Vale. Started by hand, CI runs everything.
 
 ## Tests
 

@@ -1,6 +1,13 @@
 # Providers
 
-A provider runs one kind of agent CLI for the service. The runtime keeps ids, turns, the queue, requests, sequence numbers, the store and the watchers. So a provider stays a translation between one CLI and a small contract, `Provider` in `packages/parrot-service/src/provider.ts`.
+A provider runs one kind of agent CLI for the service. The service runs these:
+
+| Provider | CLI | Page |
+| --- | --- | --- |
+| `claude` | Claude Code, in stream-json | [Claude Code](claude-code.md) |
+| `fake` | None: a scripted agent, with `--fake` | [The fake provider](#the-fake-provider) |
+
+ The runtime keeps ids, turns, the queue, requests, sequence numbers, the store and the watchers. So a provider stays a translation between one CLI and a small contract, `Provider` in `packages/parrot-service/src/provider.ts`.
 
 ## The contract
 
@@ -34,7 +41,7 @@ The binding reports what the CLI does through the `Sink` it was given:
 
 The runtime drops what a sink reports once its run is over. A provider doesn't check whether its run is still current.
 
-`packages/parrot-agents` has translators for Claude Code's stream-json, Codex's app server, Pi's RPC mode and ACP, and readers for Claude Code's and Codex's transcripts. A provider puts one of them between its CLI and the sink. Its tests run against the fake CLIs in `packages/parrot-agents/fake`, never a real model.
+`packages/parrot-agents` has translators for Claude Code's stream-json, Codex's app server, Pi's RPC mode and ACP, and readers for Claude Code's and Codex's transcripts. A provider puts one of them between its CLI and the sink. Its tests run against the fake CLIs in `packages/parrot-agents/fake`, never a real model. `cli-process.ts` starts a CLI in a process group of its own and reads its lines, and `tail.ts` follows a transcript.
 
 ## The fake provider
 

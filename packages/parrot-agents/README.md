@@ -1,24 +1,26 @@
 # parrot-agents
 
-`@aiviarium/parrot-agents` has translators between the wire protocols of agent CLIs and one item and
-state model. Each translator reads the CLI's messages and turns them into items, state changes and usage.
-Items are text, thinking, tool calls, approvals, questions and plans. The translator reports them through
-a `Reporter` object you supply. It does not start processes or own any I/O, so you can feed it recorded
-lines in a test.
+`@aiviarium/parrot-agents` has translators between the wire protocols of agent CLIs and the `parrot.agents`
+model. Each translator reads the CLI's messages and turns them into items, requests and the ends of turns.
+The Claude Code translator reports them to a `Sink` (`./sink`), the object the Parrot service gives each
+run of a CLI; the others report to the older `Reporter`. A translator does not start processes or own any
+I/O, so you can feed it recorded lines in a test.
 
-The package has no runtime dependencies. The modules are TypeScript sources, and there is no build step.
+The package depends only on the types of `@aiviarium/parrot-api`. The modules are TypeScript sources, and
+there is no build step.
 
 ## Modules
 
 | Module | CLI | Protocol | Checked against |
 | --- | --- | --- | --- |
-| `./claude` | Claude Code | stream-json over stdio (`claude -p --input-format stream-json ...`) | CLI 2.1.325 |
+| `./claude` | Claude Code | stream-json over stdio (`claude -p --input-format stream-json ...`) | CLI 2.1.336 |
 | `./codex` | Codex | app-server, JSON-RPC 2.0 without the `jsonrpc` field | CLI 0.167.1 |
 | `./acp` | Any ACP agent | Agent Client Protocol, version 1 | schema 2.6.0, `claude-agent-acp` 0.107.0 |
 | `./pi` | Pi | RPC mode (`pi --mode rpc`) | Pi 1.5.1 docs |
-| `./claude-transcript` | Claude Code | session transcript, JSONL | CLI 2.1.325 |
+| `./claude-transcript` | Claude Code | session transcript, JSONL | CLI 2.1.336 |
 | `./codex-transcript` | Codex | rollout file, JSONL | CLI 0.167.1 |
-| `./types` | | Shared types (`Capabilities`, `Usage`, `Answer`, `DriverInput`, ...) | |
+| `./sink` | | `Sink`, `TurnEnd`, `PromptPayload`: what translators report to and send | |
+| `./types` | | Shared types of the older translators (`Capabilities`, `Usage`, `Answer`, ...) | |
 
 Each module header describes the messages it sends and reads.
 
@@ -26,9 +28,10 @@ Each module header describes the messages it sends and reads.
 
 Claude Code and Codex write a transcript file for every session. `ClaudeTranscript` and `CodexTranscript`
 read it one line at a time (`line(text)`) and pass the content to the same translator that reads the live
-protocol, so items look the same whichever source they come from. A line returns a `LineResult` when it
-says something the reader cannot report as an item. That is a prompt, the end of a turn or the CLI's
-session id.
+protocol, so items look the same whichever source they come from. `ClaudeTranscript` reports prompts and
+the ends of turns to its sink, and keeps the session's id, folder and title in `meta`. A line of
+`CodexTranscript` returns a `LineResult` when it says something the reader cannot report as an item: a
+prompt, the end of a turn or the CLI's session id.
 `threadItem` converts a Codex rollout item to the app-server's shape.
 
 ## Fake CLIs

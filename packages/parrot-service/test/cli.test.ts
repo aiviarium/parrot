@@ -14,7 +14,7 @@ describe("parrot serve --stdio", () => {
     const state = folder()
     const { conn, exited } = spawn(
       process.execPath,
-      [CLI, "serve", "--stdio", "--fake", "--state-dir", state],
+      [CLI, "serve", "--stdio", "--provider", "fake", "--state-dir", state],
       {
         killAfterMs: 5_000,
       },

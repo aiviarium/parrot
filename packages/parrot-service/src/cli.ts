@@ -27,6 +27,7 @@ Options of serve:
   --credential-file FILE   the node's link credential (default: $PARROT_HUB_CREDENTIAL)
   --state-dir DIR          where sessions are kept (default: $XDG_STATE_HOME/parrot)
   --memory                 keep sessions in memory only
+  --provider ID            run this provider; repeat it for several (default: every built-in one: claude)
   --fake                   add the fake provider, a scripted agent for trying a client
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
 `
@@ -79,6 +80,7 @@ async function serve(args: string[]) {
       "credential-file": { type: "string" },
       "state-dir": { type: "string" },
       memory: { type: "boolean" },
+      provider: { type: "string", multiple: true },
       fake: { type: "boolean" },
       "fake-transcripts": { type: "string" },
     },
@@ -86,13 +88,20 @@ async function serve(args: string[]) {
   if (!!values.hub === !!values.stdio) fail(`serve needs one of --hub and --stdio\n${USAGE}`)
   if (values.hub && !values.node) fail("--hub needs --node, the node's id on the hub")
 
-  const providers: Provider[] = builtinProviders()
-  if (values.fake || values["fake-transcripts"])
-    providers.push(
-      new FakeProvider({
-        ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
-      }),
-    )
+  const builtin = builtinProviders()
+  const fake = new FakeProvider({
+    ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
+  })
+  const providers: Provider[] = []
+  for (const id of values.provider ?? builtin.map((p) => p.id)) {
+    const p = id === "fake" ? fake : builtin.find((b) => b.id === id)
+    if (!p)
+      fail(
+        `there is no provider ${id}; the built-in ones are ${builtin.map((b) => b.id).join(", ")}, and fake`,
+      )
+    providers.push(p)
+  }
+  if ((values.fake || values["fake-transcripts"]) && !providers.includes(fake)) providers.push(fake)
   const stateDir =
     values["state-dir"] ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "parrot")
   const store = values.memory ? new MemoryStore() : new SqliteStore(join(stateDir, "parrot.db"))
