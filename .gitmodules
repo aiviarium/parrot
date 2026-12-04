@@ -1,3 +1,6 @@
 [submodule "deps/sparrow"]
 	path = deps/sparrow
 	url = https://github.com/aiviarium/sparrow.git
+[submodule "deps/rookery"]
+	path = deps/rookery
+	url = https://github.com/aiviarium/rookery.git

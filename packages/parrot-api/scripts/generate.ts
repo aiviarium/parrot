@@ -3,6 +3,9 @@
 //   src/generated.ts                          the TypeScript types, the method table and the document
 //   interfaces/parrot.agents@<version>.cbor   the interface document, for a hub's list of interfaces
 //   ../../docs/reference/interface.md         the reference page
+//   ../../rookery-plugin/interfaces/parrot.agents.cbor
+//                                             the same document, for the Rookery plugin, which names its
+//                                             service's interfaces by files inside its own folder
 //
 // A document is frozen once its version is on main: hubs hold it, and services claim its hash. A change to
 // the definition raises VERSION in definition/agents.ts and writes a document beside the old ones. Until a
@@ -210,6 +213,7 @@ const outputs: [string, string | Uint8Array][] = [
   [join(root, "src/generated.ts"), typescript()],
   [frozen, document],
   [join(root, "../../docs/reference/interface.md"), markdown()],
+  [join(root, `../../rookery-plugin/interfaces/${iface.name}.cbor`), document],
 ]
 
 let stale = false

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Written by Rookery's parrot/service feature on each apply. rookeryd runs it as the agent account, and
+# the host's node is in ROOKERY_NODE.
+exec /usr/local/lib/parrot/bun /opt/parrot/packages/parrot-service/src/cli.ts serve --stdio{% for t in rookery_parrot_terminals %} --terminal {{ t | quote }}{% endfor %}{% if rookery_parrot_fake | bool %} --fake{% endif %}
+

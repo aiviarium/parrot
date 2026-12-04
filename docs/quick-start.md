@@ -54,7 +54,7 @@ $admin commit .cache/hub/doc.json
 ## Serve
 
 ```bash
-bun packages/parrot-service/src/cli.ts serve --fake --memory \
+bun packages/parrot-service/src/cli.ts serve --provider fake --memory \
   --hub ws://127.0.0.1:7600/sparrow/ws --node parrot.local --credential-file .cache/hub/link
 ```
 

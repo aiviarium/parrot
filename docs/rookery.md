@@ -2,9 +2,11 @@
 
 Agents run where the code and the agent CLIs are. On a Rookery host that is the host itself: Rookery installs the CLIs there, and they are signed in as the host's agent account. So the Parrot service runs on the host, as the agent account, next to the CLIs it starts.
 
+Parrot brings a Rookery plugin for it, `rookery-plugin/` in this repository. The plugin installs the service and has rookeryd keep it running. Rookery doesn't name Parrot. It installs the plugin as it installs any plugin from a source.
+
 ## One node per host
 
-A Rookery host is one Sparrow node, `host.<id>`, served by rookeryd. No other process on the host opens a node, so the service doesn't dial the hub there. It runs with `--stdio`, as a child of a process that relays its facet under the host's node:
+A Rookery host is one Sparrow node, `host.<id>`, served by rookeryd. No other process on the host opens a node, so the service doesn't dial the hub there. It runs with `--stdio`, as a child of rookeryd, which relays its facet under the host's node:
 
 ```text
 client ── hub ── rookeryd (node host.<id>) ── parrot serve --stdio (the agent account)
@@ -12,19 +14,77 @@ client ── hub ── rookeryd (node host.<id>) ── parrot serve --stdio (
 
 | Part | Does |
 | --- | --- |
-| The parent | Starts `parrot serve --stdio` as the agent account, and starts it again when it ends |
-| The parent | Publishes the service's facet under its own node, with a name that starts with `host.<id>.` |
-| The parent | Passes each call on with the principal, groups and context the hub set |
-| The hub | Holds the interface document, so it accepts the facet's `implements` claim |
+| rookeryd | Starts the service as the agent account and again when it ends. Publishes its facet as `host.<id>.svc.parrot.service.parrot` |
+| rookeryd | Passes each call on with the principal, groups and context the hub set |
+| The hub | Holds the interface document, which the plugin brings, so it accepts the facet's `implements` claim |
 | Rookery's grants | Decide who may call the facet, as they do for every facet of the host |
 
-Renaming a facet changes nothing a client depends on: the facet hash leaves the name out, and clients find the facet by its `implements` hash. The service names its facet `parrot` on standard input and output unless `--facet` says otherwise.
+Clients don't depend on the facet's name. The facet hash leaves the name out, and clients find the facet by its `implements` hash.
 
-Rookery does not yet start services on hosts or relay their facets. Until it does, run the service with `--hub` as a node of its own, registered in the hub's document.
+## The plugin
+
+The plugin has one feature, `parrot/service`. Adding it to a host's profile and applying the profile installs Bun and Parrot, and starts the service.
+
+```bash
+rookery plugin source add git https://github.com/aiviarium/parrot --ref main
+rookery plugin install SOURCE parrot
+rookery profile set dev-1 --keep --feature parrot/service
+rookery apply dev-1
+```
+
+Rookery finds the plugin because its `plugin.json` is one level below the repository's root. Pin the source to a commit, and accept a newer one when you have read it.
+
+An apply does this on the host, as root:
+
+| Step | Does |
+| --- | --- |
+| Bun | Installs a pinned version, checked against its checksum, in `/usr/local/lib/parrot`. The host's own Bun is left alone |
+| Sources | Fetches this repository at the feature's `ref` into `/opt/parrot`, with Sparrow and the packages it needs |
+| Command | Writes `/usr/local/bin/parrot-service`, which runs `parrot serve --stdio` with the feature's config |
+
+Then rookeryd starts `parrot-service` as the agent account. The service keeps its sessions in the agent's `~/.local/state/parrot`.
+
+| Config | Means |
+| --- | --- |
+| `ref` | The branch, tag or commit of this repository to run. `main` by default. A commit keeps every apply on the same code |
+| `terminals` | The agents in terminals to offer, one `ID=COMMAND` each. None by default |
+| `fake` | Also offer the fake provider. Off by default |
+
+The plugin's folder also holds `parrot.agents.cbor`, the interface document, which `bun run generate` rewrites whenever the interface changes. Rookery stores it with the plugin, and the hub holds it for as long as the plugin is installed and enabled.
+
+A profile sets a value as `parrot/service:ref=COMMIT`.
+
+Clients find a host's service by the `implements` hash among the host's facets. A host without the feature has none.
+
+## Agents in terminals
+
+Some agent CLIs have no protocol to speak, only a screen. The `terminal` provider runs one in a terminal of the host and reads the screen through Rookery:
+
+```bash
+parrot serve --stdio --terminal claude-tui=claude
+```
+
+Or set `terminals` to `claude-tui=claude` in the feature's config. The provider needs a terminal profile on the host for the program, such as the ones Rookery has for Claude Code and Codex. A feature of any plugin can add one with `terminalProfiles`. Rookery's page on terminal profiles says how to write one.
+
+| Part | Does |
+| --- | --- |
+| Terminal | `Terminals.run` starts the program in the session's folder, as the agent account |
+| Label | The terminal has the label `parrot.session=<the session's id>`, so a client that lists the host's sessions finds the agent's terminal |
+| Prompt | `Terminals.act` runs the profile's `submit` action, or `submit-paste` for a prompt of several lines |
+| State | The host's agent state for the terminal is the session's: `working` is a running turn, and `idle` for a moment ends it |
+| Dialogs | A terminal blocked on a permission becomes an approval, and one blocked on a question becomes a question with the dialog's options. Answering runs the profile's `approve`, `deny` or `choose` action. A dialog answered in the terminal withdraws the request |
+| Interrupt | `Terminals.interrupt` presses the program's stop key, and the turn ends interrupted |
+| End | Stopping the session closes the terminal. When the program exits, the session ends with its exit code |
+
+The conversation stays in the terminal. The session shows when the agent works, what it asks and when it stops, and a notice says where the rest is. A turn that a person starts by typing in the terminal is a turn of the session too.
+
+If no profile recognises the program, it fails to start, and the provider is `missing` while the host has no profile for it. A turn is over once the agent has been idle for a moment, because a profile's `idle` can hold between two steps of the agent's work.
+
+The provider works only for a service that rookeryd started: it reaches the host's terminals on the same session as its own facet, through the host named in `ROOKERY_NODE`. On a node of its own the option is refused.
 
 ## A node of its own
 
-Anywhere else, and on a host for now, the service is a node of its own. The hub's document needs:
+Anywhere else, the service is a node of its own. The hub's document needs:
 
 | Entry | Holds |
 | --- | --- |

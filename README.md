@@ -28,7 +28,7 @@ The documentation is at [parrot.helight.dev](https://parrot.helight.dev/). The p
 
 - [Concepts](docs/concepts.md) covers the service, providers, sessions, turns, items and requests.
 - [Items and events](docs/items.md) covers what a session holds and how a client follows it.
-- [On Rookery hosts](docs/rookery.md) says where the service runs and how it reaches the hub.
+- [On Rookery hosts](docs/rookery.md) says how the Rookery plugin runs the service on a host, and how an agent that has only a terminal runs there.
 - [The interface](docs/reference/interface.md) lists every method and type of `parrot.agents@1`.
 
 ## What is in it

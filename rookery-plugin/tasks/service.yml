@@ -1,0 +1,73 @@
+---
+# Bun, the Parrot sources at the chosen version, and the command rookeryd runs. Safe to run again: each step
+# changes something only when the version, the checksum or the config is different.
+- name: Choose the Bun build
+  ansible.builtin.set_fact:
+    rookery_parrot_bun_version: "1.4.3"
+    rookery_parrot_bun_arch: "{{ 'aarch64' if ansible_facts.architecture == 'aarch64' else 'x64' }}"
+    rookery_parrot_bun_sha256:
+      x64: 3e730528d89775f03f87f05c06787c4df4099d0a37f3f252e7b829cb23816e18
+      aarch64: efa9813da5ed72423bf847f916e8d2c47c0d776add972354026a75e10da9aa21
+- name: Read the installed Bun
+  ansible.builtin.command: /usr/local/lib/parrot/bun --version
+  register: rookery_parrot_bun_installed
+  changed_when: false
+  failed_when: false
+- name: Install Bun
+  when: rookery_parrot_bun_installed.stdout | default('') != rookery_parrot_bun_version
+  block:
+    - name: Make room for Parrot's programs
+      ansible.builtin.file:
+        path: /usr/local/lib/parrot
+        state: directory
+        mode: "0755"
+    - name: Download Bun
+      ansible.builtin.get_url:
+        url: "https://github.com/oven-sh/bun/releases/download/bun-v{{ rookery_parrot_bun_version }}/bun-linux-{{ rookery_parrot_bun_arch }}.zip"
+        dest: "/usr/local/lib/parrot/bun-{{ rookery_parrot_bun_version }}.zip"
+        checksum: "sha256:{{ rookery_parrot_bun_sha256[rookery_parrot_bun_arch] }}"
+        mode: "0644"
+    - name: Unpack Bun
+      ansible.builtin.command:
+        argv:
+          - unzip
+          - -o
+          - -j
+          - "/usr/local/lib/parrot/bun-{{ rookery_parrot_bun_version }}.zip"
+          - "bun-linux-{{ rookery_parrot_bun_arch }}/bun"
+          - -d
+          - /usr/local/lib/parrot
+      changed_when: true
+    - name: Make Bun executable
+      ansible.builtin.file:
+        path: /usr/local/lib/parrot/bun
+        mode: "0755"
+- name: Fetch the Parrot sources
+  ansible.builtin.git:
+    repo: https://github.com/aiviarium/parrot.git
+    dest: /opt/parrot
+    version: "{{ rookery_parrot_ref }}"
+    force: true
+  register: rookery_parrot_sources
+# Only Sparrow is needed to run: the Rookery submodule holds types for development.
+- name: Fetch Sparrow
+  ansible.builtin.command: git -C /opt/parrot submodule update --init --depth 1 deps/sparrow
+  when: rookery_parrot_sources is changed
+  changed_when: true
+- name: Check for installed packages
+  ansible.builtin.stat:
+    path: /opt/parrot/node_modules
+  register: rookery_parrot_modules
+- name: Install the packages
+  ansible.builtin.command:
+    cmd: /usr/local/lib/parrot/bun install --frozen-lockfile
+    chdir: /opt/parrot
+  environment:
+    BUN_INSTALL_CACHE_DIR: /var/cache/parrot-bun
+  when: rookery_parrot_sources is changed or not rookery_parrot_modules.stat.exists
+  changed_when: true
+- name: Write the service's command
+  ansible.builtin.template:
+    src: "{{ rookery_plugin_dir }}/templates/parrot-service.j2"
+    dest: /usr/local/bin/parrot-service
+    mode: "0755"
