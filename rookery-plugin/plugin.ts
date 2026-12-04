@@ -45,6 +45,43 @@ export default definePlugin({
         facets: ["parrot"],
       },
     }),
+    feature("agents", {
+      label: "Agent CLIs",
+      description:
+        "Coding agent CLIs for the agent account, kept at their latest releases and ready to sign in and run.",
+      hostTypes: ["workstation", "nest"],
+      packages: ["ca-certificates", "curl", "tar", "unzip"],
+      tasks: "tasks/agents.yml",
+      guide: "guide.md",
+      terminalProfiles: ["tui/opencode.yaml", "tui/pi.yaml", "tui/gemini.yaml"],
+      config: t.struct({
+        claude: ui(t.bool, {
+          label: "Claude Code",
+          help: "Install and update Claude Code (`claude`) from Anthropic's release channel.",
+          default: true,
+        }),
+        codex: ui(t.bool, {
+          label: "Codex",
+          help: "Install and update OpenAI Codex (`codex`) from OpenAI's release channel.",
+          default: true,
+        }),
+        opencode: ui(t.bool, {
+          label: "opencode",
+          help: "Install and update opencode (`opencode`) from OpenCode's release channel.",
+          default: false,
+        }),
+        pi: ui(t.bool, {
+          label: "Pi",
+          help: "Install and update Pi (`pi`, `@earendil-works/pi-coding-agent`) from npm.",
+          default: false,
+        }),
+        gemini: ui(t.bool, {
+          label: "Gemini CLI",
+          help: "Install and update Gemini CLI (`gemini`, `@google/gemini-cli`) from npm.",
+          default: false,
+        }),
+      }),
+    }),
   ],
   interfaces: ["interfaces/parrot.agents.cbor"],
 })

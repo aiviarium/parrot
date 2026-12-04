@@ -1,0 +1,22 @@
+---
+# Verify that an installed agent CLI runs as the agent account and record its install marker.
+- name: "Verify {{ rookery_agents_verify_id }} runs as the agent"
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ rookery_user }}", --, "/usr/local/bin/{{ rookery_agents_verify_id }}", --version]
+  environment:
+    HOME: "{{ rookery_agents_home }}"
+  register: rookery_agents_cli_verify
+  changed_when: false
+  failed_when: false
+- name: "Fail if {{ rookery_agents_verify_id }} does not run"
+  ansible.builtin.fail:
+    msg: >-
+      {{ rookery_agents_verify_id }} failed to run as {{ rookery_user }}
+      (/usr/local/bin/{{ rookery_agents_verify_id }} --version exited {{ rookery_agents_cli_verify.rc }}):
+      {{ rookery_agents_cli_verify.stderr | default(rookery_agents_cli_verify.stdout | default('')) | trim }}
+  when: rookery_agents_cli_verify.rc != 0
+- name: "Record {{ rookery_agents_verify_id }} install marker"
+  ansible.builtin.copy:
+    content: "managed by parrot/agents\n"
+    dest: "/var/lib/parrot-agents/{{ rookery_agents_verify_id }}"
+    mode: "0644"

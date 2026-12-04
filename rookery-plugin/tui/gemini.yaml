@@ -1,0 +1,182 @@
+# Gemini CLI, written against @google/gemini-cli 0.72.0.
+#
+# Gemini CLI draws onboarding dialogs (folder trust, authentication) in rounded
+# boxes with numbered options marked by ● on the selected row, and sets the window
+# title to reflect its state.
+
+profile:
+  id: gemini
+  name: Gemini CLI
+  match: {command: gemini}
+  version-from-screen: 'Gemini CLI v(\d+\.\d+\.\d+)'
+  unrecognised-after: 10s
+  agent:
+    working: working
+    idle: idle
+    awaiting-approval: permission
+    awaiting-input: question
+    onboarding: question
+
+node:
+  - tag: trust-dialog
+    role: dialog
+    first: true
+    where:
+      role: [dialog, pane]
+      text-matches: 'Do you trust the files in this folder\?'
+
+  - tag: auth-dialog
+    role: dialog
+    first: true
+    where:
+      role: [dialog, pane]
+      text-matches: 'How would you like to authenticate'
+
+  - tag: approval
+    role: dialog
+    first: true
+    where:
+      role: [dialog, pane]
+      text-matches: '(?i)(allow|approve|confirm execution|apply this change)'
+      has: {role: menu}
+      not:
+        any:
+          - tag: trust-dialog
+          - tag: auth-dialog
+
+  - tag: choices
+    name: trust-choices
+    role: menu
+    inside: trust-dialog
+    lines: {from: '^\s*(●\s*)?1\.\s', through: '^\s*(●\s*)?\d+\.\s'}
+    item:
+      line-matches: '^\s*(●\s*)?\d+\.\s'
+      selected-when: {starts-with: "●"}
+
+  - tag: choices
+    name: auth-choices
+    role: menu
+    inside: auth-dialog
+    lines: {from: '^\s*(●\s*)?1\.\s', through: '^\s*(●\s*)?\d+\.\s'}
+    item:
+      line-matches: '^\s*(●\s*)?\d+\.\s'
+      selected-when: {starts-with: "●"}
+
+  - tag: choices
+    first: true
+    where:
+      role: menu
+      not: {tag: choices}
+
+  - tag: prompt
+    last: true
+    where: {role: input}
+
+  - tag: spinner
+    where: {role: progress, busy: true}
+
+state:
+  - name: onboarding
+    when:
+      any:
+        - exists: trust-dialog
+        - exists: auth-dialog
+
+  - name: awaiting-approval
+    when:
+      any:
+        - exists: approval
+        - title-matches: "Action Required"
+
+  - name: awaiting-input
+    when:
+      not-exists: prompt
+      find: {role: dialog, has: {role: menu}}
+
+  - name: working
+    when:
+      any:
+        - exists: spinner
+        - any-text-matches: 'Press Esc or Ctrl\+C to cancel|esc to cancel'
+
+  - name: idle
+    when:
+      any:
+        - exists: prompt
+        - title-matches: '^◇\s+Ready\b'
+
+  - name: starting
+    when: {until-seen: idle}
+
+action:
+  - name: submit
+    description: Type a prompt and send it.
+    require: {state: idle, hold: 300ms}
+    steps:
+      - paste: $text
+      - wait: {text-in: prompt, contains: $text}
+        timeout: 5s
+      - key: enter
+    expect:
+      within: 15s
+      any:
+        - state: [working, awaiting-approval, awaiting-input]
+        - empty: prompt
+
+  - name: submit-paste
+    description: Paste a prompt of several lines and send it.
+    require: {state: idle, hold: 300ms}
+    steps:
+      - paste: $text
+      - wait: {not: {empty: prompt}}
+        timeout: 5s
+      - key: enter
+    expect:
+      within: 15s
+      any:
+        - state: [working, awaiting-approval, awaiting-input]
+        - empty: prompt
+
+  - name: approve
+    description: Allow the requested action (the first option).
+    require: {state: awaiting-approval, hold: 300ms}
+    steps:
+      - select: {in: choices, index: 0}
+      - key: enter
+    expect: {not-exists: approval, within: 5s}
+
+  - name: deny
+    description: Reject the requested action (Esc).
+    require: {state: awaiting-approval, hold: 300ms}
+    steps:
+      - key: esc
+    expect: {not-exists: approval, within: 5s}
+
+  - name: interrupt
+    require: {state: working, hold: 300ms}
+    steps:
+      - key: esc
+    expect: {not: [working], within: 5s}
+
+  - name: choose
+    description: Pick an option of the open dialog by its number, shortcut or label.
+    require: {state: [awaiting-input, awaiting-approval, onboarding], hold: 300ms}
+    steps:
+      - select: {in: choices, option: $option}
+      - key: enter
+    expect: {changed: choices, within: 5s}
+
+  - name: trust
+    description: Accept the folder trust dialog.
+    require: {state: onboarding, exists: trust-dialog, hold: 1s}
+    steps:
+      - select: {in: choices, index: 0}
+      - key: enter
+    expect: {not-exists: trust-dialog, within: 10s}
+
+  - name: clear-prompt
+    description: Delete what is typed in the prompt.
+    require: {state: idle, hold: 300ms}
+    steps:
+      - key: ctrl+u
+    expect: {empty: prompt, within: 3s}

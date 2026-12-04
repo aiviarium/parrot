@@ -1,0 +1,32 @@
+---
+# Uninstall one agent CLI only when its marker shows this feature installed it, removing only paths this feature created.
+- name: "Check {{ rookery_agents_uninstall.id }} install marker"
+  ansible.builtin.stat:
+    path: "/var/lib/parrot-agents/{{ rookery_agents_uninstall.id }}"
+  register: rookery_agents_uninstall_marker
+- name: "Uninstall {{ rookery_agents_uninstall.id }} installed by parrot/agents"
+  when: rookery_agents_uninstall_marker.stat.exists
+  block:
+    - name: "Check /usr/local/bin/{{ rookery_agents_uninstall.id }} symlink"
+      ansible.builtin.stat:
+        path: "/usr/local/bin/{{ rookery_agents_uninstall.id }}"
+        follow: false
+      register: rookery_agents_uninstall_link
+    - name: "Remove /usr/local/bin/{{ rookery_agents_uninstall.id }} if linked by parrot/agents"
+      ansible.builtin.file:
+        path: "/usr/local/bin/{{ rookery_agents_uninstall.id }}"
+        state: absent
+      when:
+        - rookery_agents_uninstall_link.stat.islnk | default(false)
+        - rookery_agents_uninstall_link.stat.lnk_target | default('') == rookery_agents_uninstall.link_target
+    - name: "Remove {{ rookery_agents_uninstall.id }} files created by parrot/agents"
+      ansible.builtin.file:
+        path: "{{ rookery_agents_uninstall_path }}"
+        state: absent
+      loop: "{{ rookery_agents_uninstall.paths }}"
+      loop_control:
+        loop_var: rookery_agents_uninstall_path
+    - name: "Remove {{ rookery_agents_uninstall.id }} install marker"
+      ansible.builtin.file:
+        path: "/var/lib/parrot-agents/{{ rookery_agents_uninstall.id }}"
+        state: absent
