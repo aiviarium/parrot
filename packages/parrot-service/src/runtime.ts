@@ -439,6 +439,8 @@ export class Runtime {
 
   /** Stops every CLI and ends every watcher. */
   async close() {
+    // A sign-in's CLI must not outlive the service.
+    for (const active of this.signingIn.values()) active.abort.abort()
     await Promise.all([...this.sessions.values()].map((s) => s.close()))
     for (const w of this.listWatchers) w.channel.end()
     this.store.close()
