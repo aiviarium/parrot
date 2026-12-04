@@ -160,7 +160,16 @@ export class Runtime {
     }
     void (async () => {
       try {
-        await provider.signIn!(flow, active.abort.signal)
+        const methods = (await provider.info()).signInMethods ?? []
+        const ids = methods.map((m) => m.id)
+        if (methods.length ? !ids.includes(input.method ?? "") : input.method !== undefined)
+          throw new ParrotError(
+            "failed_precondition",
+            methods.length
+              ? `${provider.id} signs in in one of these ways, which SignInInput.method names: ${ids.join(", ")}`
+              : `${provider.id} has no sign-in method ${input.method}`,
+          )
+        await provider.signIn!(flow, active.abort.signal, input.method)
         provider.refresh?.()
         channel.push({ variant: "finished", value: await provider.info() })
         channel.end()
@@ -169,7 +178,12 @@ export class Runtime {
         channel.end(
           active.abort.signal.aborted
             ? undefined
-            : new ParrotError("failed_precondition", `signing in to ${provider.id} failed: ${messageOf(e)}`),
+            : e instanceof ParrotError
+              ? e
+              : new ParrotError(
+                  "failed_precondition",
+                  `signing in to ${provider.id} failed: ${messageOf(e)}`,
+                ),
         )
       } finally {
         signal.removeEventListener("abort", stop)
@@ -182,6 +196,8 @@ export class Runtime {
   /** Gives the open step of a sign-in the code a person pasted. */
   async answerSignIn(input: SignInAnswer): Promise<void> {
     const id = this.provider(input.provider).id
+    if (!input.code.trim())
+      throw new ParrotError("invalid_argument", "a sign-in step takes a code, and this one is empty")
     const resolve = this.signingIn.get(id)?.pending.get(input.step)
     if (!resolve)
       throw new ParrotError(

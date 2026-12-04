@@ -61,4 +61,6 @@ An attached session follows its file while no Pi of the service runs it, and a p
 | `signedOut` | A Pi that keeps no session lists no model it may use |
 | `ready` | Otherwise |
 
-The provider asks again after five minutes.
+The provider asks again after five minutes, and after a sign-in or sign-out.
+
+Signing in through the service signs in to one model provider, which `SignInInput.method` names, with `pi auth login <provider> --no-browser`. See [Signing in](providers.md#signing-in). A `signedOut` Pi says how to sign in with the CLI itself.

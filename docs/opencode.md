@@ -56,4 +56,6 @@ The provider starts a short-lived server to list the sessions opencode keeps (`G
 | `unsupported` | The version is older than 1.19 |
 | `ready` | Otherwise |
 
-opencode signs in per model provider, and its models list only what it can use, so the provider doesn't report `signedOut`. It asks a short-lived server for the models and commands when it first checks the CLI, and again after five minutes.
+opencode signs in per model provider, and its models list only what it can use, so the provider doesn't report `signedOut`. It asks a short-lived server for the models and commands when it first checks the CLI, and again after five minutes, and after a sign-in or sign-out.
+
+Signing in through the service signs in to one integration the way `SignInInput.method` names, such as `openai/chatgpt-headless`: the CLI shows a code to enter on a page. See [Signing in](providers.md#signing-in). opencode's other ways, an API key or a form, are done with `opencode auth login` in a terminal.
