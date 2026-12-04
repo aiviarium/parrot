@@ -1,6 +1,6 @@
 // The Rookery plugin in rookery-plugin/: what its definition promises is what the service and tasks do.
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import plugin from "../../../rookery-plugin/plugin"
@@ -16,6 +16,33 @@ function configFieldsOf(featureId: string): Record<string, { kind: string; ann?:
 }
 
 describe("the Rookery plugin", () => {
+  test("its tasks use only variables Rookery or the plugin define", () => {
+    // What Rookery's feature run sets for every plugin's tasks.
+    const fromRookery = [
+      "rookery_user",
+      "rookery_type",
+      "rookery_agent",
+      "rookery_level",
+      "rookery_plugin_dir",
+      "rookery_features",
+      "rookery_feature",
+      "rookery_etc",
+    ]
+    const tasks = readdirSync(join(dir, "tasks")).map((f) => read(join("tasks", f)))
+    const defined = new Set(fromRookery)
+    // Each feature's config, as rookery_<plugin>_<field>.
+    for (const f of plugin.features ?? [])
+      for (const k of Object.keys(configFieldsOf(f.id))) defined.add(`rookery_parrot_${k}`)
+    for (const t of tasks) {
+      for (const m of t.matchAll(/^\s*(?:-\s+)?(rookery_[a-z0-9_]+):/gm)) defined.add(m[1] as string)
+      for (const m of t.matchAll(/(?:register|loop_var):\s*(rookery_[a-z0-9_]+)/g))
+        defined.add(m[1] as string)
+    }
+    const used = new Set(tasks.flatMap((t) => [...t.matchAll(/\brookery_[a-z0-9_]+/g)].map((m) => m[0])))
+    const undefinedVars = [...used].filter((v) => !defined.has(v))
+    expect(undefinedVars).toEqual([])
+  })
+
   const service = plugin.features?.find((f) => f.id === "service")
   const agents = plugin.features?.find((f) => f.id === "agents")
 
@@ -37,7 +64,7 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.8.0",
+      version: "0.8.1",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })

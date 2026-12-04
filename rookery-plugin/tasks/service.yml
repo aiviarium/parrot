@@ -36,6 +36,10 @@
 - name: Build Sparrow as the agent
   when: rookery_parrot_sources is changed or not rookery_parrot_sparrow.stat.exists
   block:
+    - name: Read the agent's account
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ rookery_user }}"
     - name: Let the agent write Sparrow's build folder
       ansible.builtin.file:
         path: /opt/parrot/deps/sparrow/packages/sparrow/dist
@@ -47,7 +51,7 @@
         argv: [runuser, -u, "{{ rookery_user }}", --, /usr/local/lib/parrot/bun, run, build]
         chdir: /opt/parrot/deps/sparrow/packages/sparrow
       environment:
-        HOME: "{{ rookery_home }}"
+        HOME: "{{ ansible_facts.getent_passwd[rookery_user][4] }}"
       changed_when: true
     - name: Take the build folder back
       ansible.builtin.file:
