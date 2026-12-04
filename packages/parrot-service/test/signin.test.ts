@@ -116,6 +116,14 @@ describe("signing in to the fake provider", () => {
     expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
   })
 
+  test("closing the runtime ends a running sign-in", async () => {
+    const { runtime } = setup({ fake: { signedOut: true } })
+    const flow = new Flow(runtime.signIn({ provider: "fake" }, new AbortController().signal))
+    await flow.step()
+    await runtime.close()
+    await within(drain(flow), "the sign-in to end with the runtime")
+  })
+
   test("signing out makes the provider signed out, and a provider without sign-in says so", async () => {
     const { runtime } = setup()
     expect(await runtime.signOut("fake")).toMatchObject({ id: "fake", status: "signedOut" })
