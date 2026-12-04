@@ -27,6 +27,10 @@ describe("the Rookery plugin", () => {
       "rookery_features",
       "rookery_feature",
       "rookery_etc",
+      "rookery_home",
+      "rookery_plugin_source_kind",
+      "rookery_plugin_source_location",
+      "rookery_plugin_source_commit",
     ]
     const tasks = readdirSync(join(dir, "tasks")).map((f) => read(join("tasks", f)))
     const defined = new Set(fromRookery)
@@ -64,16 +68,24 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.8.1",
+      version: "0.9.0",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
   })
 
-  test("pins a commit by default, and installs packages without running their scripts as root", () => {
-    expect(read("plugin.ts")).toMatch(/const PARROT_REF = "[0-9a-f]{40}"/)
-    expect(read("plugin.ts")).toContain("default: PARROT_REF")
+  test("runs the commit accepted for the plugin's source, with no version or commit in the feature's config", () => {
+    const source = read("plugin.ts")
+    expect(source).not.toMatch(/[0-9a-f]{40}/)
+    expect(source).not.toContain("PARROT_REF")
     const tasks = read("tasks/service.yml")
+    expect(tasks).toContain("{{ rookery_plugin_source_commit }}")
+    expect(tasks).toContain("{{ rookery_plugin_source_location }}")
+    expect(tasks).not.toContain("rookery_parrot_ref")
+    // No feature of the plugin takes a ref, a version or a commit.
+    for (const feature of plugin.features ?? [])
+      for (const name of Object.keys(configFieldsOf(feature.id)))
+        expect(name).not.toMatch(/ref|version|commit/i)
     expect(tasks).toMatch(/bun install --frozen-lockfile --ignore-scripts/)
     expect(tasks).toContain("runuser")
     expect(read("tasks/bun.yml")).toContain("sha256:")
@@ -81,15 +93,12 @@ describe("the Rookery plugin", () => {
 
   test("reads the service feature's config in the service, with a field for each one the feature declares", () => {
     const declared = Object.keys(configFieldsOf("service"))
-    expect(declared).toEqual(["ref", "terminals", "fake"])
-    // ref is for the install; the service reads the others.
+    expect(declared).toEqual(["fake"])
     const source = readFileSync(join(import.meta.dir, "../src/rookery-config.ts"), "utf8")
-    for (const field of declared.filter((f) => f !== "ref")) expect(source).toContain(field)
+    for (const field of declared) expect(source).toContain(field)
     expect(service?.service?.command.slice(-2)).toEqual(["serve", "--stdio"])
-    const config = rookeryConfig({
-      ROOKERY_CONFIG: JSON.stringify({ ref: "x", terminals: ["a=b"], fake: true }),
-    })
-    expect(config).toEqual({ terminals: ["a=b"], fake: true })
+    const config = rookeryConfig({ ROOKERY_CONFIG: JSON.stringify({ fake: true }) })
+    expect(config).toEqual({ fake: true })
   })
 
   test("declares the agents feature independently of service, with labelled boolean switches and no version pin", () => {

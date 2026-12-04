@@ -43,8 +43,7 @@ Options of serve:
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
 
 Environment:
-  ROOKERY_CONFIG           on a Rookery host, the feature's config as JSON: terminals, a list of ID=COMMAND added to
-                           --terminal, and fake, true to add the fake provider
+  ROOKERY_CONFIG           on a Rookery host, the feature's config as JSON: fake, true to add the fake provider
 `
 
 const log = (m: string) => process.stderr.write(`parrot: ${m}\n`)
@@ -116,9 +115,7 @@ async function serve(args: string[]) {
     const rookery = rookeryConfig()
     addFake ||= rookery.fake
     acp = (values.acp ?? []).map((spec) => new AcpProvider(acpAgent(spec)))
-    terminals = [...(values.terminal ?? []), ...rookery.terminals].map(
-      (spec) => new TerminalProvider(terminalAgent(spec), hostLink),
-    )
+    terminals = (values.terminal ?? []).map((spec) => new TerminalProvider(terminalAgent(spec), hostLink))
   } catch (e) {
     fail((e as Error).message)
   }
