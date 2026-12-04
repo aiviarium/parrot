@@ -95,7 +95,7 @@ Or set `terminals` to `claude-tui=claude` in the feature's config. The provider 
 | --- | --- |
 | Terminal | `Terminals.run` starts the program in the session's folder, as the agent account |
 | Label | The terminal has the label `parrot.session=<the session's id>`, so a client that lists the host's sessions finds the agent's terminal |
-| Prompt | `Terminals.act` runs the profile's `submit` action, or `submit-paste` for a prompt of several lines |
+| Prompt | Once the profile's `idle` state holds, `Terminals.act` runs its `submit` action, or `submit-paste` for a prompt of several lines. The host calls an agent idle as soon as its output stops, which is also true while it starts and the profile has not read its prompt yet, so the provider waits for the profile's state. It fails with the state the profile reads if the prompt does not show within a minute |
 | State | The host's agent state for the terminal is the session's: `working` is a running turn, and `idle` for a moment ends it |
 | Dialogs | A terminal blocked on a permission becomes an approval, and one blocked on a question becomes a question with the dialog's options. Answering runs the profile's `approve`, `deny` or `choose` action. A dialog answered in the terminal withdraws the request |
 | Interrupt | `Terminals.interrupt` presses the program's stop key, and the turn ends interrupted |

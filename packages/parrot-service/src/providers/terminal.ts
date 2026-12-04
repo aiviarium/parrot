@@ -131,6 +131,9 @@ export class TerminalProvider implements Provider {
 /** How long a profile's action may take: its own limit, with a little over. */
 const ACT_MS = 20_000
 
+/** The state of a profile that reads an agent's prompt. */
+const IDLE_STATE = "idle"
+
 /** What the host says about the terminal's agent now. */
 interface View {
   exited: boolean
@@ -211,6 +214,8 @@ export class TerminalBinding implements Binding {
     const text = [prompt.text, ...prompt.context.map((c) => c.text)].join("\n\n").trim()
     await this.until((v) => v.exited || v.state === "idle", this.provider.startMs, "the agent to be idle")
     if (this.view.exited) throw new Error(`the agent ended${this.exitText()}`)
+    await this.promptShown()
+    if (this.view.exited) throw new Error(`the agent ended${this.exitText()}`)
     this.interrupted = false
     this.turnOpen = true
     // A prompt can end the program, such as /exit: the action then never sees the screen it expects, so the
@@ -230,6 +235,32 @@ export class TerminalBinding implements Binding {
       stop.abort()
     }
     this.changed()
+  }
+
+  /**
+   * Waits until the profile reads the agent's prompt. The host's report that an agent is idle comes from its
+   * output having stopped, which is also true while the agent starts and the profile has not yet recognised a
+   * screen, and a profile's actions type only into a screen they recognise. So the report is not enough
+   * to submit on: a slow start, such as a loaded machine or a program that takes seconds to draw, would fail
+   * the action.
+   */
+  private async promptShown() {
+    const program = basename(this.provider.agent.command[0]!)
+    const profile = (await this.host.call("Terminals.profiles", null)).find(
+      (p) => p.command === program && !p.error,
+    )
+    // A profile that names no idle state is waited for by its own actions.
+    if (!profile?.states.includes(IDLE_STATE)) return
+    const ms = this.provider.startMs
+    const r = await this.host.call(
+      "Terminals.waitFor",
+      { session: this.terminal!, state: IDLE_STATE, settled: false, timeoutMs: ms },
+      { timeoutMs: ms + 15_000, signal: this.stopped.signal },
+    )
+    if (!r.met && !this.view.exited)
+      throw new Error(
+        `${program} did not show its prompt within ${Math.round(ms / 1000)} s: its profile reads the screen as ${r.state ?? "unrecognised"}${r.why ? ` (${r.why})` : ""}`,
+      )
   }
 
   async steer(): Promise<void> {
