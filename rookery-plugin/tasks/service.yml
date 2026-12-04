@@ -3,11 +3,16 @@
 # changes something only when the version, the checksum or the config is different.
 - name: Ensure Parrot's Bun runtime is installed
   ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/bun.yml"
-- name: Fetch the Parrot sources
+# The sources are the commit the admin accepted for this plugin's source in Rookery, not a choice of the feature.
+- name: Check the plugin's source is a git repository
+  ansible.builtin.fail:
+    msg: "Parrot's service is fetched from the git repository of this plugin's source, and this source is a {{ rookery_plugin_source_kind }}. Add the Parrot repository as the plugin's source in Rookery."
+  when: rookery_plugin_source_kind != 'git'
+- name: Fetch the Parrot sources at the accepted commit
   ansible.builtin.git:
-    repo: https://github.com/aiviarium/parrot.git
+    repo: "{{ rookery_plugin_source_location }}"
     dest: /opt/parrot
-    version: "{{ rookery_parrot_ref }}"
+    version: "{{ rookery_plugin_source_commit }}"
     force: true
   register: rookery_parrot_sources
 # Only Sparrow is needed to run: the Rookery submodule holds types for development.
@@ -59,17 +64,6 @@
         state: directory
         owner: root
         recurse: true
-# A version of Parrot from before the service read ROOKERY_CONFIG ignores terminals and fake, so say it here.
-- name: Check the version reads the feature's config
-  ansible.builtin.command: grep -q -e ROOKERY_CONFIG /opt/parrot/packages/parrot-service/src/rookery-config.ts
-  when: rookery_parrot_terminals | length > 0 or rookery_parrot_fake | bool
-  changed_when: false
-  failed_when: false
-  register: rookery_parrot_config_support
-- name: Refuse a config the version can't read
-  ansible.builtin.fail:
-    msg: "Parrot at {{ rookery_parrot_ref }} does not read the feature's config, so terminals and fake would do nothing. Set the feature's ref to a newer commit, or leave both unset."
-  when: (rookery_parrot_terminals | length > 0 or rookery_parrot_fake | bool) and rookery_parrot_config_support.rc != 0
 # Hosts applied by an earlier version have the command-file script, which nothing runs now.
 - name: Remove the old command file
   ansible.builtin.file:

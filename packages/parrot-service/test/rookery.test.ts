@@ -70,11 +70,9 @@ describe.skipIf(!WEBDEV)("on a Rookery host", () => {
       "-agent-dir",
       agentDir,
       "-service",
-      `${process.execPath} ${CLI} serve --stdio --memory`,
+      `${process.execPath} ${CLI} serve --stdio --memory --terminal fake=${join(agentDir, "fake-agent")}`,
       "-service-facets",
       "parrot",
-      "-service-config",
-      JSON.stringify({ terminals: [`fake=${join(agentDir, "fake-agent")}`] }),
       "-interface",
       INTERFACE,
     ])

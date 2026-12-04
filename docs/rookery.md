@@ -32,7 +32,7 @@ rookery profile set dev-1 --keep --feature parrot/service --feature parrot/agent
 rookery apply dev-1
 ```
 
-Rookery finds the plugin because its `plugin.json` is one level below the repository's root. Pin the source to a commit, and accept a newer one when you have read it.
+Rookery finds the plugin because its `plugin.json` is one level below the repository's root. The commit of this repository that the service runs is the one an admin accepted for the plugin's source: accept a newer one when you have read it, and the next apply deploys it. The feature has no version of its own.
 
 ### The service (`parrot/service`)
 
@@ -41,20 +41,18 @@ Applying `parrot/service` does this on the host, as root:
 | Step | Does |
 | --- | --- |
 | Bun | Installs a pinned version, checked against its checksum, in `/usr/local/lib/parrot`. The host's own Bun is left alone |
-| Sources | Fetches this repository at the feature's `ref` into `/opt/parrot`, with Sparrow, and installs the packages without running their lifecycle scripts, which would run as root. Sparrow's TypeScript package needs a build, which runs as the agent account |
+| Sources | Fetches this repository at the commit accepted for the plugin's source (`rookery_plugin_source_commit`, from `rookery_plugin_source_location`) into `/opt/parrot`, with Sparrow, and installs the packages without running their lifecycle scripts, which would run as root. Sparrow's TypeScript package needs a build, which runs as the agent account |
 | Command | None: rookeryd runs `parrot serve --stdio` with Bun, and the service reads the feature's config from `ROOKERY_CONFIG` |
 
 Then rookeryd starts the service as the agent account. The service keeps its sessions in the agent's `~/.local/state/parrot`.
 
 | Config | Means |
 | --- | --- |
-| `ref` | The commit, tag or branch of this repository to run. The default is a commit the plugin pins, so a new version of Parrot reaches hosts with a new version of the plugin. A branch such as `main` follows it on every apply. `terminals` and `fake` need a version that reads `ROOKERY_CONFIG`, and the apply fails saying so when `ref` is older |
-| `terminals` | The agents in terminals to offer, one `ID=COMMAND` each. None by default. They add to any `--terminal` option |
 | `fake` | Also offer the fake provider. Off by default |
 
 The plugin's folder also holds `parrot.agents.cbor`, the interface document, which `bun run generate` rewrites whenever the interface changes. Rookery stores it with the plugin, and the hub holds it for as long as the plugin is installed and enabled.
 
-A profile sets a value as `parrot/service:ref=COMMIT`.
+A profile sets it as `parrot/service:fake=true`. A source that is a folder, such as the one `webdev -plugin` adds, has no repository to fetch from, and the apply fails saying so.
 
 Clients find a host's service by the `implements` hash among the host's facets. A host without the feature has none.
 
@@ -89,7 +87,7 @@ Some agent CLIs have no protocol to speak, only a screen. The `terminal` provide
 parrot serve --stdio --terminal claude-tui=claude
 ```
 
-Or set `terminals` to `claude-tui=claude` in the feature's config. The provider needs a terminal profile on the host for the program, such as the ones Rookery has for Claude Code and Codex. A feature of any plugin can add one with `terminalProfiles`. Rookery's page on terminal profiles says how to write one.
+The Rookery plugin offers no such agent by itself. The provider needs a terminal profile on the host for the program, such as the ones Rookery has for Claude Code and Codex. A feature of any plugin can add one with `terminalProfiles`. Rookery's page on terminal profiles says how to write one.
 
 | Part | Does |
 | --- | --- |
