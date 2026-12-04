@@ -1,126 +1,76 @@
-# Items and state
+# Items and events
 
-Every driver, whatever protocol it speaks, reports the same things: items, turns, state changes, requests, options and usage. A client can then render a Claude Code turn and a Codex turn with the same code.
+A session holds turns, items and requests. Every change to one of them gets the session's next sequence number, and a watcher receives it as an event.
 
 ## Items
 
-An item is one part of a conversation. It arrives as a patch that creates or changes it:
+An item is one thing in a conversation. Its `body` is a union, and its variant says what the item is:
 
-```json
-{ "type": "item", "item": { "id": "itm_01J8...", "kind": "assistant", "turn": "trn_01J8...", "set": { "text": "The files are" }, "streaming": true } }
-```
-
-The first patch names the `kind`, which never changes. `set` replaces fields, `append` adds to a string field and `removed` takes the item away. The runtime maps the driver's own keys to Parrot ids, so the same history gets the same ids after a restart.
-
-| Kind | Holds |
+| Variant | Holds |
 | --- | --- |
-| `user` | `text`, optional context and attachments, and `status`: `queued`, `sent`, `handled` or `uncertain` |
-| `assistant` | `text` as Markdown |
-| `reasoning` | Thinking `text`, and `summary` when it is a summary rather than the raw stream |
-| `tool` | `tool`, `title`, `input`, `status`, `output`, the `server` for MCP tools and whether a model or a script called it |
-| `script` | A program the agent CLI ran: `language`, optional `code`, `status` and `result` |
-| `command` | A shell command, its `cwd`, `status`, `output` and `exit` code |
-| `file_change` | `changes` with a path, an operation and an optional diff |
-| `plan` | `entries` with `text` and `status`, or plain `text` |
-| `subagent` | A child the CLI started: `title`, `session` and `status` |
-| `web` | A search or fetch: `query`, `url`, `status` and `results` |
-| `review` | A code review: `target` and `findings` |
-| `compaction` | A context compaction, `manual` or `auto`, with an optional summary |
-| `hook` | A CLI hook: `event`, `name`, `outcome` and `output` |
-| `handoff` | A change of binding: `from`, `to` and how it happened |
+| `user` | A prompt: its `text`, attachments, context, and `state`: `queued`, `sent`, `steered` or `cancelled` |
+| `assistant` | The agent's `text`, as Markdown |
+| `reasoning` | Thinking `text`, and `summary` when it is a summary rather than the thinking itself |
+| `tool` | A tool call: `name`, `title`, `input` as JSON, `output`, `status`, and the MCP `server` it belongs to |
+| `command` | A shell command: `command`, `cwd`, `output`, `exitCode` and `status` |
+| `fileChange` | `changes`, each a path, an operation and an optional unified diff |
+| `plan` | `steps` with their status, or prose `text`, and whether it is a `draft` or `proposed` for approval |
+| `subagent` | An agent the agent started: `title`, `status`, and its `session` when it has one |
+| `web` | A search `query` or a page `url`, and `status` |
+| `compaction` | The conversation was summarised, by the CLI itself or on request |
+| `notice` | A line from the CLI or the service |
 | `error` | A `message` and an optional `code` |
 
-Text streams in patches. Once a stream ends, the stored log replaces its `append` patches with one `set`, so replay is short. Long tool output is truncated in updates; `item/get` returns all of it.
-
-Items may also carry `source`: `native`, `transcript`, `tui`, `inferred` or `runtime`. That says where the content came from, not which CLI produced it.
+Every item also has its `turn`, its `parent` (such as the subagent whose step it is) and its `source`. The source is `native`, `transcript`, `terminal` or `runtime`. It says where the content came from, not which CLI made it. `streaming` is true while text still arrives. Outputs are cut at 64 KiB.
 
 ## Turns
 
-A turn is one run of the agent from a prompt to a stop.
-
-| Turn status | Means |
-| --- | --- |
-| `running` | The CLI is working |
-| `completed` | It stopped normally |
-| `interrupted` | A person or a ceiling interrupted it |
-| `failed` | It stopped with an error |
-
-A turn also has `stop`, such as `end`, `max_tokens`, `turn_limit`, `refusal`, `cancelled`, `budget` or `error`, and `continuable`. A continuable turn is what the `continue` action is for.
-
-## State
-
-The session state is an observation, not a promise. Clients accept any change.
-
-| State | Means |
-| --- | --- |
-| `starting` | The binding starts |
-| `idle` | The CLI waits for a prompt |
-| `running` | A turn runs |
-| `requires_action` | A blocking request waits |
-| `stopped` | No CLI runs |
-| `lost` | The CLI disappeared |
-| `unrecognised` | TUI control found no state for the screen |
-| `unknown` | Nothing better is known yet |
-
-Background work, such as a subagent or a task, is listed on the session and does not change the state. The state stays `running` while the turn it belongs to runs.
+A turn runs from a prompt until the agent stops. Its `status` is `running`, `completed`, `interrupted` or `failed`. `stop` says why it stopped as the provider puts it, and `error` says what went wrong. `usage` has the turn's tokens, and the cost and context use where the provider reports them.
 
 ## Requests
 
-A request is how the CLI asks a person something. The turn waits while a request with `blocking: true` is open, and the session reports `requires_action`.
+A request has a `body`:
 
-| Kind | Asks |
-| --- | --- |
-| `approval` | To allow a tool call or a command, with choices such as allow once or always |
-| `question` | For an answer, with a JSON Schema in `input` |
-| `plan` | To accept or reject a plan |
-| `input` | For free input, such as a screen the TUI profile does not know |
-| `auth` | To sign in, with a URL, a device code or a form |
-
-Each request has a `subject` describing what it is about: a tool call, a command, files, a network host, a plan or a function call. A choice has an id, a label, an `intent` of `allow`, `deny` or `neutral`, and a `scope` of `once`, `session` or `always`. Under a ceiling, choices with a wider scope are removed before the request is shown.
-
-| Method | Does |
-| --- | --- |
-| `request/list` | Lists open requests, of one session or of a subtree |
-| `request/answer` | Answers with a choice id, a value or an input object |
-
-The first valid answer wins and reaches every subscriber. A later one fails with `-32013`, unless it repeats the same key. A request from a child reaches subscribers of its ancestors, so a client watching the root sees every question in the tree.
-
-Under a ceiling, a request that nobody answers within `ceiling.unattended` seconds is denied with the first `deny` choice, and `answeredBy` says `ceiling`.
-
-## Prompts and the queue
-
-A prompt can start a turn or join the current one. `delivery` says which:
-
-| `delivery` | Idle | Running |
+| Variant | Asks | Answered with |
 | --- | --- | --- |
-| `auto` | Starts a turn | Steers when the agent supports it, else queues |
-| `queue` | Starts a turn | Queues |
-| `steer` | Starts a turn | Steers, or fails with `unsupported` |
-| `interrupt` | Starts a turn | Interrupts, then starts a turn with the new text |
+| `approval` | To go ahead with a tool call, a command, file changes, a host or a plan | `choice`: one of its choices' ids, each with an `intent` and a `scope` |
+| `question` | One or more questions with options | `answers`: the chosen labels, or an answer of one's own, for each question |
+| `input` | For free text | `text` |
+| `auth` | To sign in at a URL, with a code | `text`, or a choice |
 
-The runtime owns the queue; drivers never queue. `session/cancel` interrupts the turn and pauses the queue. `queue/resume` starts sending entries again, and a client prompt with another delivery unpauses it. Wakes from tasks never do.
+A denial can carry `text`, a message for the agent. The request's `item` is the item it is about, such as the command waiting for approval.
 
-## Options and permission levels
+## Watching a session
 
-An option is a setting the agent CLI has: a model, a reasoning effort, a mode or a sandbox. Options come from the CLI at runtime where it reports them, and from the egg's `options.kdl` otherwise. `applies` says when a new value takes effect: `start`, `now` or `next_turn`.
+`Sessions.watch` streams a session's events:
 
-A permission level says what an agent may do without asking anyone:
+1. Without `after`, everything: the session, its turns, its items and its requests.
+2. With `after`, only what changed after that sequence number.
+3. `synced`: what follows happens live.
 
-| Level | Allows without asking |
+| Event | Means |
 | --- | --- |
-| `read` | Read files in the workspace |
-| `write` | Also edit files in the workspace |
-| `sandboxed` | Also run commands in an OS sandbox limited to the workspace |
-| `host` | Also run commands outside a sandbox or touch files outside the workspace |
+| `session` | The session as it is now |
+| `item` | An item as it is now, new or changed |
+| `delta` | Text added to an item's `text`, or to `output` for a tool or command |
+| `removed` | An item was taken away |
+| `turn` | A turn as it is now |
+| `request` | A request as it is now |
+| `synced` | Everything before it has been sent |
+| `reset` | Start over: forget the session's items and take what follows |
 
-Network access is a separate flag. The driver computes the level from what the CLI actually enforces. An unmapped combination counts as `host` with network, so a new mode in a CLI update can't slip under a ceiling. If the level rises above the session's ceiling, the runtime sets the options back or stops the binding.
+A client keeps the highest `seq` it has seen. After a dropped connection it watches again with `after` set to it and gets only what it missed, an item whose text grew arriving whole. A `seq` the service has never reached gets `reset`, then everything.
 
-## Usage and budgets
+Every event carries `seq` and `at`, except `synced` and `reset`, whose `seq` is zero. A watcher that falls more than 10,000 events behind is ended with `resource_exhausted`, and watches again from its last `seq`.
 
-Usage carries tokens, cost, context use and rate limits where the CLI reports them. A ceiling can set a budget of tokens, cost, seconds, turns or sessions. When a budget runs out, the runtime interrupts running turns, fails their tasks with `stop: "budget"` and pauses their queues.
+## History
 
-## Actions
+`Sessions.history` pages through a session's items, newest last. Without `before` it returns the newest page. With `before` set to the first item of a page, it returns the page before it. A client can watch from the session's current `seq` and load older items as a person scrolls.
 
-An action is something a client can invoke, such as `continue`, `retry`, `compact`, `review`, `clear`, `summarize`, `login` or `status`. Some come from the CLI, some from the driver and some from the runtime. `action/list` shows the ones a session or agent offers, with the states they apply in and their effects.
+## Watching the list
 
-`continue` and `retry` are always offered. No CLI has a native continue, so the runtime sends a prompt that continues the conversation and marks its origin as the action.
+`Sessions.watchList` streams the sessions that match a query, then `synced`, then each matching session when it changes. A session that stops matching, or is removed, arrives as `removed`. List events come with changes worth showing, such as the state, the title or the queue, not with every item.
+
+## Growing without breaking
+
+The interface grows within version 1, so a service can be newer than its clients. A client written against an older `@aiviarium/parrot-api` receives fields it doesn't know, enum values it doesn't know as numbers, and variants it doesn't know as `{ variant: <tag number>, value }`. It shows an unknown item as a generic step or skips it, and treats an unknown state as `unknown`.

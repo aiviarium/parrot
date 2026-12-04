@@ -3,17 +3,12 @@
   "pages": [
     "---Guide---",
     "README",
-    "install",
     "quick-start",
     "concepts",
     "items",
-    "workspaces",
-    "links",
+    "providers",
     "rookery",
     "from-the-prototype",
-    "---Drivers---",
-    "drivers",
-    "writing-drivers",
     "---Reference---",
     "reference"
   ]

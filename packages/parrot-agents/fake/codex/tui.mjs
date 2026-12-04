@@ -1,8 +1,9 @@
 // The terminal half of the fake Codex (see ./fake-codex.mjs): a screen laid out like CLI 0.167.1's
-// (crates/parrot-tui/fixtures/casts), so the `codex` TUI profile reads its states, and a rollout file in the
-// real one's place and shape (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl`, with
-// `event_msg` lines of `item_completed`, `token_count` and `task_complete`) for a terminal driver to follow.
-// `fake-codex.mjs [resume <thread id>] [-c key=value]... [-a policy] [-s sandbox] [-m model]`.
+// (crates/parrot-tui/fixtures/casts at the tag rust-final), so the `codex` TUI profile reads its states, and
+// a rollout file in the real one's place and shape (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<thread
+// id>.jsonl`, with `event_msg` lines of `item_completed`, `token_count` and `task_complete`) for a terminal
+// driver to follow. `fake-codex.mjs [resume <thread id>] [-c key=value]... [-a policy] [-s sandbox] [-m
+// model]`.
 import { randomUUID } from "node:crypto"
 import {
   directives,

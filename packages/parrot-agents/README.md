@@ -52,10 +52,11 @@ outside them is ignored:
 
 Without a directive the answer is `You said: <message>`. The file headers list every directive.
 
-## TUI profiles
+## Fake terminal UIs
 
-The TUI profiles live in the driver eggs, as `eggs/claude/parrot/profile.kdl` and
-`eggs/codex/parrot/profile.kdl`. The fake terminal UIs draw screens these profiles recognise.
+`fake/claude/tui.mjs` and `fake/codex/tui.mjs` draw the screens of the CLIs' terminal UIs, for tests of
+terminal control. The TUI profiles that read them, and the casts they were drawn after, are at the tag
+`rust-final`.
 
 ## Development
 

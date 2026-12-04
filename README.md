@@ -1,85 +1,59 @@
 <h1><a href="https://github.com/aiviarium/parrot"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/aiviarium/.github/main/brand/lockups/lockup-parrot.svg"><img src="https://raw.githubusercontent.com/aiviarium/.github/main/brand/lockups/lockup-parrot-light.svg" alt="Parrot" height="56"></picture></a><br><a href="https://github.com/aiviarium/parrot/actions/workflows/ci.yml"><img src="https://aiviarium-badges.helight.workers.dev/parrot/github/actions/workflow/status/aiviarium/parrot/ci.yml?branch=main&label=CI" alt="CI"></a> <a href="#license"><img src="https://aiviarium-badges.helight.workers.dev/parrot/github/license/aiviarium/parrot" alt="License"></a></h1>
 
-Agent CLIs in one runtime: drivers, terminals and protocol translators.
+Coding agents as Sparrow services.
 
-Parrot runs a coding agent's CLI and gives it one model to talk through. It speaks the CLI's own protocol where there is one, and otherwise drives its terminal and reads the screen. Both ways produce the same items, states and requests, so a client can drive Claude Code, Codex, opencode, pi, an ACP agent or a TUI-only program without knowing which one it is.
+Parrot runs coding agents on the machine where the code and the agent CLIs are, and serves them on a [Sparrow](https://github.com/aiviarium/sparrow) hub. Each machine's service publishes one facet that implements the `parrot.agents` interface. Through it a client lists the agents, starts sessions in a folder, sends prompts and answers approvals. It follows turns as they stream in: messages, reasoning, tool calls, commands, file changes and plans. A client can do all of that without knowing which CLI runs the session.
 
-Parrot is the agent part of the Aiviarium stack. It has no user interface. A runtime serves the Parrot protocol on a local socket, and on WebSocket when asked. It doesn't provision machines, install agent CLIs on a host or sign them in; [Rookery](https://rookery.helight.dev/) does that, and an egg can also carry a Rookery target for it.
+Parrot speaks each CLI's own programmatic mode and reads its session transcripts, so sessions started outside Parrot can be found and attached. It has no user interface: Crow's Parrot integration draws one, and any Sparrow client can call the interface. [Rookery](https://rookery.helight.dev/) provisions the machines and installs the CLIs.
 
-Parrot is early. The protocol is version 1, and its APIs can change before a first release.
-
-## Install
-
-Parrot needs Rust 1.95 or later:
-
-```bash
-cargo install --locked --git https://github.com/aiviarium/parrot parrot-cli
-```
-
-The runtime has no agents until an egg is installed. A tagged release publishes the eggs at `https://aiviarium.github.io/parrot/eggs`:
-
-```bash
-parrot eggs install aiviarium/claude
-```
-
-Until a release is published, pack the repository's eggs with this machine's driver binaries and install from the folder:
-
-```bash
-parrot eggs pack eggs --build --publish target/eggs-registry
-parrot eggs install aiviarium/claude --registry target/eggs-registry
-```
+Parrot is early. The interface is version 1 and grows without breaking clients. The service and its providers change quickly.
 
 ## Quick start
 
+Parrot needs [Bun](https://bun.sh) 1.3 or later. Clone it with its submodules, then serve the fake provider, a scripted agent, on a hub:
+
 ```bash
-parrot serve   # leave this running; the rest runs in another terminal
-parrot new claude --dir ~/src/notes --title "Notes"
-parrot prompt ses_01J8Q4T7N3K2M9X8C6V5B4A3S2 "Summarise the README."
-parrot watch ses_01J8Q4T7N3K2M9X8C6V5B4A3S2 --until idle
+git clone --recurse-submodules https://github.com/aiviarium/parrot
+cd parrot
+bun install
+bun packages/parrot-service/src/cli.ts serve --fake \
+  --hub wss://hub.example.net/sparrow/ws --node parrot.studio --credential-file ~/.config/parrot/link
 ```
 
-`parrot new` starts the session, and `parrot watch` prints the items and state as they change. Requests appear with `parrot requests`, and `parrot answer` sends a choice. The [getting started guide](https://parrot.helight.dev/docs/quick-start) continues from there.
+The hub must know the node `parrot.studio` and the link credential in that file, and hold the interface document that `parrot interface` writes. [Getting started](docs/quick-start.md) sets up a local hub and calls the service from TypeScript.
 
 ## Documentation
 
 The documentation is at [parrot.helight.dev](https://parrot.helight.dev/). The pages are the Markdown files in [docs](docs/README.md), which also read here.
 
-- [Concepts](docs/concepts.md) covers the runtime, sessions, bindings, drivers and eggs.
-- [Items and state](docs/items.md) covers text, thinking, tool calls, approvals, questions, plans and the state machine.
-- [Drivers](docs/drivers/claude.md) has a page for each agent, and [writing a driver](docs/writing-drivers.md) the protocol and egg format.
-- [Command line](docs/reference/cli.md) lists every command and flag.
-- [Protocol](docs/reference/protocol.md) has the transports, scopes, methods, updates and errors.
-- [Configuration](docs/reference/configuration.md) has `config.json`, the state directory and the environment variables.
+- [Concepts](docs/concepts.md) covers the service, providers, sessions, turns, items and requests.
+- [Items and events](docs/items.md) covers what a session holds and how a client follows it.
+- [On Rookery hosts](docs/rookery.md) says where the service runs and how it reaches the hub.
+- [The interface](docs/reference/interface.md) lists every method and type of `parrot.agents@1`.
 
 ## What is in it
 
 | Part | Holds |
 | --- | --- |
-| `crates/parrot-core`, `parrot-serve`, `parrot-store`, `parrot-proto` | The runtime, its transports, storage and wire types |
-| `crates/parrot-driver-*` | Drivers for Claude Code, Codex, opencode, pi, ACP and T3, and the TUI core |
-| `crates/parrot-term`, `parrot-tui` | Terminal emulation and the labelled tree that profiles act on |
-| `crates/parrot-eggs`, `parrot-workspace`, `parrot-mcp`, `parrot-link`, `parrot-models` | Eggs, workspaces, the injected MCP server, links and model API clients |
-| `crates/parrot-cli` | The `parrot` command |
-| `packages/parrot-client` | `@aiviarium/parrot-client`, generated protocol types and a JSON-RPC client |
-| `packages/parrot-agents` | `@aiviarium/parrot-agents`, the CLI protocol translators and fake CLIs |
+| `packages/parrot-api` | `@aiviarium/parrot-api`: the interface definition, its TypeScript types, its document and a typed client. Clients depend on this alone |
+| `packages/parrot-service` | `@aiviarium/parrot-service`: the runtime, its store, the providers and the `parrot` command |
+| `packages/parrot-agents` | `@aiviarium/parrot-agents`: translators for the CLIs' protocols and transcripts, and fake CLIs |
+| `deps/sparrow` | Sparrow, pinned as a submodule, for its TypeScript package and the reference hub the tests run |
 
-Each crate and package can be used alone. [Rust crates](docs/reference/crates.md) says what each one does.
+The Rust runtime, its drivers and its terminal emulator ended at the tag `rust-final`.
 
 ## Build and test
 
 ```bash
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo nextest run --locked --workspace
-cargo test --locked --workspace --doc
-
 bun install
-bun run check
+bun run check          # Biome
 bun run typecheck
+bun run generate:check # the generated types, document and reference page are current
 bun run test
+scripts/test-hub.sh    # builds the reference hub (Go 1.24 or later) and runs the service on it
 ```
 
-The Rust crates need Rust 1.95 or later. The TypeScript packages need Bun 1.3 or later. The documentation site builds on Node 22 or later:
+The documentation site builds on Node 22 or later:
 
 ```bash
 cd site
@@ -94,5 +68,3 @@ Read [AGENTS.md](AGENTS.md) for the layout, the checks and the conventions. Open
 ## License
 
 Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option. Contributions are licensed the same way.
-
-The recorded casts show Claude Code, Codex and other programs. Those programs are separate products under their vendors' terms, and Parrot doesn't include them.
