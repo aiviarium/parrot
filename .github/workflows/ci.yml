@@ -14,10 +14,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: '0'
-  CARGO_PROFILE_DEV_DEBUG: '0'
-  RUST_VERSION: 1.99.0
+  BUN_VERSION: 1.4.3
   VALE_VERSION: 3.25.1
 jobs:
   # Which areas the change touches. Started by hand, scheduled, or with no base to
@@ -26,8 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      rust: ${{ steps.areas.outputs.rust }}
-      platform: ${{ steps.areas.outputs.platform }}
       typescript: ${{ steps.areas.outputs.typescript }}
       docs: ${{ steps.areas.outputs.docs }}
       site: ${{ steps.areas.outputs.site }}
@@ -41,7 +36,7 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.sha }}
         run: |
-          all() { for a in rust platform typescript docs site; do echo "$a=true" >> "$GITHUB_OUTPUT"; done; }
+          all() { for a in typescript docs site; do echo "$a=true" >> "$GITHUB_OUTPUT"; done; }
           if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             all; exit 0
           fi
@@ -50,161 +45,9 @@ jobs:
           # Markdown alone runs only the docs job.
           code=$(printf '%s\n' "$files" | grep -v '\.md$' || true)
           has() { printf '%s\n' "$3" | grep -qE "$1" && echo "$2=true" >> "$GITHUB_OUTPUT" || true; }
-          rust_re='^(crates/|Cargo\.(toml|lock)$|rustfmt\.toml$|\.config/nextest\.toml$|\.github/workflows/ci\.yml$)'
-          platform_re='^(crates/parrot-(term|guard|driver|serve|link|eggs|tui|driver-tui|cli)/|Cargo\.(toml|lock)$|\.config/nextest\.toml$|\.github/workflows/ci\.yml$)'
-          has "$rust_re" rust "$code"
-          if [ "$EVENT" = push ] || [ "$EVENT" = merge_group ]; then
-            has "$rust_re" platform "$code"
-          else
-            has "$platform_re" platform "$code"
-          fi
-          has '^(packages/|package\.json$|bun\.lock$|biome\.json$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$)' typescript "$code"
+          has '^(packages/|deps/|scripts/|\.gitmodules$|package\.json$|bun\.lock$|biome\.json$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$)' typescript "$code"
           has '(\.md$|^\.vale\.ini$|^\.vale/|^\.github/workflows/ci\.yml$)' docs "$files"
           has '^(docs/|site/|\.github/workflows/(ci|docs)\.yml$)' site "$files"
-
-  rust-lint:
-    needs: changes
-    if: needs.changes.outputs.rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the toolchain
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy,rustfmt --no-self-update
-          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-clippy-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            cargo-clippy-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
-            cargo-clippy-${{ runner.os }}-
-      - run: python3 ci/mtimes.py restore target
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          rm -rf target/debug/incremental target/tmp target/*/tmp
-          python3 ci/mtimes.py save target
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-clippy-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-
-  rust-tests:
-    needs: changes
-    if: needs.changes.outputs.rust
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install the toolchain
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
-          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
-            cargo-test-${{ runner.os }}-
-      - run: python3 ci/mtimes.py restore target
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      - run: cargo nextest run --locked --workspace --profile ci
-      - run: cargo test --locked --workspace --doc
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          rm -rf target/debug/incremental target/debug/.workspace-bins-* target/debug/test-eggs-* target/tmp target/*/tmp
-          python3 ci/mtimes.py save target
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-
-  # macOS and Windows build the whole workspace; their platform code (PTYs, guards, pipes) has
-  # no test on Linux. Tests that need a shell are Unix only, so each OS runs what applies to it.
-  # Pull requests run this matrix only for changes to those platform crates or workspace build
-  # files; pushes to main, merge queues and nightly runs test all of them.
-  platform:
-    needs: changes
-    if: needs.changes.outputs.platform
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-      - name: Install the toolchain
-        shell: bash
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
-          echo "RUSTUP_TOOLCHAIN=$RUST_VERSION" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-platform-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: |
-            cargo-platform-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-
-            cargo-platform-${{ matrix.os }}-
-      - shell: bash
-        run: python ci/mtimes.py restore target
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
-      # Built as the whole workspace, with the platform crates picked by a filter: a build of a
-      # few packages resolves features differently, so the helper that builds the binaries
-      # some tests start would rebuild the dependency graph inside the test run.
-      - name: Test the platform crates
-        run: >-
-          cargo nextest run --locked --profile ci --workspace -E 'package(parrot-term) |
-          package(parrot-guard) | package(parrot-driver) | package(parrot-serve) |
-          package(parrot-link) | package(parrot-eggs) | package(parrot-tui) |
-          package(parrot-driver-tui) | package(parrot-cli)'
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        shell: bash
-        run: |
-          rm -rf target/debug/incremental target/debug/.workspace-bins-* target/debug/test-eggs-* target/tmp target/*/tmp
-          python ci/mtimes.py save target
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-platform-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 
   site:
     needs: changes
@@ -231,13 +74,37 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.3
+          bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run typecheck
+      - run: bun run generate:check
       - run: bun run test
+
+  # The service as a node of the reference hub, which is Go: a job of its own, so building the hub runs
+  # beside the TypeScript checks instead of after them.
+  hub:
+    needs: changes
+    if: needs.changes.outputs.typescript
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: deps/sparrow/go/go.mod
+          cache-dependency-path: deps/sparrow/go/go.sum
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: scripts/test-hub.sh
 
   docs:
     needs: changes
@@ -253,4 +120,4 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       # The ai-tells and Voices packages are not committed; fetch them before the check.
       - run: vale sync
-      - run: vale --minAlertLevel=warning README.md AGENTS.md crates/*/README.md packages/*/README.md docs site/AGENTS.md
+      - run: vale --minAlertLevel=warning README.md AGENTS.md packages/*/README.md docs site/AGENTS.md

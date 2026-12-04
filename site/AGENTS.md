@@ -23,10 +23,10 @@ The pages are the files in `../docs`, so they read the same on GitHub and on the
 
 - A page has no front matter. Its title is its first `# heading`, which the site shows above the page and leaves out of the body.
 - `README.md` is the first page, at `/docs`.
-- Link to another page by its file name, as in `[Registries](drivers/claude.md#options)`. The site turns it into a link to the page. A link to any other file in the repository, such as `../spec/protocol.md`, goes to that file on GitHub.
+- Link to another page by its file name, as in `[Providers](providers.md#the-fake-provider)`. The site turns it into a link to the page. A link to any other file in the repository, such as `../packages/parrot-api/definition/agents.ts`, goes to that file on GitHub.
 - A new page goes into the `meta.json` of its folder, or it is listed after the others.
 - The files are Markdown, not MDX. Components from the docs base are not available in them.
-- Every claim has to be true of the code in `../crates` and `../packages`. Name commands, flags and paths as the source does.
+- Every claim has to be true of the code in `../packages`. Name commands, flags and paths as the source does.
 
 ## Build and check
 
@@ -43,10 +43,7 @@ npm run build       # writes out/; DOCS_BASE_PATH=/parrot for GitHub Pages
 
 ## Deploy
 
-Pages serves the docs at the root and the egg registry under `/eggs`. Two workflows publish the whole site:
-
-- [`../.github/workflows/docs.yml`](../.github/workflows/docs.yml) builds the docs and adds the newest registry from the latest release.
-- [`../.github/workflows/release.yml`](../.github/workflows/release.yml) builds the docs beside the registry it just packed.
+Pages serves the docs at the root. [`../.github/workflows/docs.yml`](../.github/workflows/docs.yml) builds and publishes them on every change to `main`.
 
 The custom domain, `parrot.helight.dev`, is set in the repository's Pages settings. There is no `CNAME` file, as in the other projects.
 

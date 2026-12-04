@@ -84,7 +84,7 @@ export interface DocsConfig {
 const config: DocsConfig = {
   name: 'Parrot',
   slug: 'parrot',
-  description: 'Agent CLIs in one runtime: drivers, terminals and protocol translators.',
+  description: 'Coding agents as Sparrow services: one interface for every agent CLI on every machine.',
   area: 'Coding agents',
   colour: { dark: '#FF6369', light: '#D1343B' },
   repo: 'https://github.com/aiviarium/parrot',
@@ -94,12 +94,12 @@ const config: DocsConfig = {
     ci: 'ci.yml',
   },
   install: {
-    label: 'Install with cargo',
-    command: 'cargo install --locked --git https://github.com/aiviarium/parrot parrot-cli',
+    label: 'Clone with its submodules',
+    command: 'git clone --recurse-submodules https://github.com/aiviarium/parrot',
   },
   actions: [
     { text: 'Get started', url: '/docs/quick-start' },
-    { text: 'Command line', url: '/docs/reference/cli' },
+    { text: 'The interface', url: '/docs/reference/interface' },
   ],
   assets: {
     icon: { dark: '/brand/parrot.svg', light: '/brand/parrot-light.svg' },
@@ -113,45 +113,44 @@ const config: DocsConfig = {
   },
   nav: [
     { text: 'Guide', url: '/docs' },
-    { text: 'Drivers', url: '/docs/drivers/claude' },
-    { text: 'Command line', url: '/docs/reference/cli' },
-    { text: 'Protocol', url: '/docs/reference/protocol' },
+    { text: 'Interface', url: '/docs/reference/interface' },
+    { text: 'Providers', url: '/docs/providers' },
   ],
   features: [
     {
       title: 'Every agent, one model',
       description:
-        'Text, thinking, tool calls, approvals, questions and plans in the same items and states, whichever CLI produced them.',
+        'Messages, reasoning, tool calls, commands, file changes, plans and approvals in the same items, whichever CLI produced them.',
       url: '/docs/items',
     },
     {
-      title: 'Drivers from eggs',
+      title: 'A Sparrow interface',
       description:
-        'Each agent is a Hatchery package with its driver data. Install one and its agent appears; remove it and the agent is gone.',
-      url: '/docs/concepts#eggs',
+        'Each machine serves one facet implementing parrot.agents. Clients find them all on the hub by its hash.',
+      url: '/docs/concepts',
     },
     {
-      title: 'Terminals as a fallback',
+      title: 'Programmatic modes first',
       description:
-        'A CLI with no protocol to speak is driven through its screen, with a profile that names states and actions.',
-      url: '/docs/drivers/tui',
+        "Parrot speaks each CLI's own protocol and reads its transcripts, so sessions started elsewhere can be attached.",
+      url: '/docs/providers',
     },
     {
-      title: 'Links between runtimes',
+      title: 'Streams that resume',
       description:
-        'Two runtimes pair by key, see each other\'s environment and sessions, and meet over SSH, a command or TCP.',
-      url: '/docs/links',
+        'Every change has a sequence number. A client that reconnects gets only what it missed.',
+      url: '/docs/items#watching-a-session',
     },
     {
-      title: 'For clients and driver authors',
+      title: 'An API that grows',
       description:
-        'Build a UI or an orchestrator on one protocol, or add a driver for another CLI with a package and its data files.',
-      url: '/docs',
+        'Clients depend on a small versioned package, and a newer service never breaks them.',
+      url: '/docs/reference/api',
     },
     {
       title: 'Part of the Aiviarium stack',
       description:
-        'Parrot drives the agents, Rookery provisions the machines, Crow is the product and Hatchery packages the drivers.',
+        'Parrot runs the agents, Sparrow carries the calls, Rookery provisions the machines and Crow draws the app.',
       url: '/docs#how-it-fits-together',
     },
   ],

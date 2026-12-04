@@ -31,7 +31,7 @@ Every translator calls the same six methods:
 | `meta(meta)` | The CLI session id, model, mode, capabilities and usage |
 | `turnEnd(error?)` | The end of a turn, with an error when it failed |
 
-The models, modes, efforts, commands and skills of the agent travel in `meta` as `Capabilities`. The host turns all of this into the Parrot protocol's items, states and requests. The translator's ids are local to the module; the host maps them.
+The models, modes, efforts, commands and skills of the agent travel in `meta` as `Capabilities`. A provider of the service turns all of this into `parrot.agents` items, turns and requests ([Providers](../providers.md)). The translator's ids are local to the module; the provider keeps them stable across runs of a session.
 
 ## Types
 
@@ -53,8 +53,6 @@ The models, modes, efforts, commands and skills of the agent travel in `meta` as
 ## Transcript readers
 
 Claude Code and Codex write a transcript for each session. `ClaudeTranscript` and `CodexTranscript` read one line at a time and pass the content to the same translator that reads the live protocol, so items look the same from either source. A line returns a `LineResult` when it says something that isn't an item: a prompt, the end of a turn or the CLI's session id.
-
-Parrot's TUI core uses the same readers on the eggs' profiles, so a TUI session gets its items from the transcript while the screen gives states and dialogs.
 
 ## Fake CLIs
 

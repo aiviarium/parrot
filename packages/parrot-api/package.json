@@ -1,0 +1,31 @@
+{
+  "name": "@aiviarium/parrot-api",
+  "version": "1.0.0",
+  "description": "The parrot.agents Sparrow interface: its TypeScript types, its document and a typed client",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aiviarium/parrot",
+    "directory": "packages/parrot-api"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./interfaces/*": "./interfaces/*"
+  },
+  "files": [
+    "src",
+    "interfaces",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "generate": "bun scripts/generate.ts",
+    "typecheck": "tsc -p .",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@aiviarium/sparrow": "workspace:*",
+    "@types/bun": "^1.3.0",
+    "typescript": "7.0.2"
+  }
+}

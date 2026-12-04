@@ -1,8 +1,8 @@
-// The terminal half of the fake Claude Code (see ./fake-claude.mjs): a screen laid out like the real
-// CLI 2.1.325's (crates/parrot-tui/fixtures/casts), so the `claude-code` TUI profile reads its states, and a
-// JSONL transcript in the real one's place and shape (`$CLAUDE_CONFIG_DIR/projects/<folder>/<id>.jsonl`)
-// for a terminal driver to follow. Keys arrive as a terminal sends them: text, bracketed paste, Enter, Esc,
-// arrows, Backspace, Ctrl+U, Ctrl+C.
+// The terminal half of the fake Claude Code (see ./fake-claude.mjs): a screen laid out like the real CLI
+// 2.1.325's (crates/parrot-tui/fixtures/casts at the tag rust-final), so the `claude-code` TUI profile reads
+// its states, and a JSONL transcript in the real one's place and shape
+// (`$CLAUDE_CONFIG_DIR/projects/<folder>/<id>.jsonl`) for a terminal driver to follow. Keys arrive as a
+// terminal sends them: text, bracketed paste, Enter, Esc, arrows, Backspace, Ctrl+U, Ctrl+C.
 //
 // The directives of stream-json.mjs, plus two that only a screen has:
 //   [[dialog:Pick a theme|Dark|Light]]  a boxed dialog no profile rule knows (a generic surface)

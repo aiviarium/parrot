@@ -46,16 +46,6 @@ jobs:
         working-directory: site
         env:
           DOCS_BASE_PATH: ${{ steps.pages.outputs.base_path }}
-      # The egg registry shares this Pages site at /eggs. A release publishes it
-      # as an asset; this step puts the newest one back beside the docs.
-      - name: Add the egg registry
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view --json assets --jq '.assets[].name' | grep -qx parrot-eggs-registry.tar.gz; then
-            gh release download --pattern parrot-eggs-registry.tar.gz --dir "$RUNNER_TEMP"
-            tar -xzf "$RUNNER_TEMP/parrot-eggs-registry.tar.gz" -C site/out
-          fi
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site/out

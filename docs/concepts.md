@@ -1,91 +1,88 @@
 # Concepts
 
-Parrot has one runtime, one environment and one model for what agents do. A client talks to the runtime; the runtime talks to drivers; a driver talks to one agent CLI.
+A Parrot service runs on one machine and serves the coding agents there as one Sparrow facet. Clients find the facet on the hub and call it like any other.
 
 | Word | Is |
 | --- | --- |
-| Runtime | `parrot serve`, or the library. It owns sessions, logs, queues, requests, workspaces, eggs and links |
-| Environment | The machine or container a runtime runs on. Each runtime has one; others appear through links |
-| Agent | One agent id, such as `claude` or `codex`, with the driver that runs it |
-| Driver | The program that connects one CLI to the runtime, either a built-in core or a program in an egg |
-| Egg | A Hatchery package with the `parrot` target. It holds a driver program or the data a built-in core needs |
-| Session | A conversation with a stable id, a log, a workspace and a place in a tree |
-| Binding | One CLI run of a session: an agent, an environment and the CLI's own session reference |
-| Workspace | The folder a session works in |
-| Item | One thing in a conversation: text, thinking, a tool call, a file change, a plan and so on |
-| Request | Something the agent CLI asks a person: an approval, a question, a plan or free input |
-| Link | A paired, encrypted connection to another runtime |
+| Service | `parrot serve`: the runtime, its store and its providers, serving one facet |
+| Facet | The service's facet on the hub, implementing `parrot.agents@1` |
+| Provider | One kind of agent CLI the service can run, such as Claude Code or Codex |
+| Session | A conversation with an agent, in a folder, with a stable id |
+| Turn | One run of the agent, from a prompt until it stops |
+| Item | One thing in a conversation, such as a prompt, a tool call or a file change |
+| Request | Something the agent asks a person: an approval, a question, free input or a sign-in |
+| Workspace | The folder a session works in, and the git checkout it belongs to |
+| Record | A provider's own record of a session, such as a Claude Code transcript |
 
-## The runtime
+## The service and its facet
 
-`parrot serve` starts the runtime. It serves the [protocol](reference/protocol.md) on the local socket, and on WebSocket with `--ws`. The socket is reachable only by the user who started the runtime: a Unix socket in a `0700` directory, or a named pipe with an ACL for that user on Windows.
+A service publishes its facet in the Sparrow handshake, as every node does, and answers the calls the hub forwards. The facet's `implements` names the hash of the interface document, so a client finds every Parrot service by that hash, one for each machine. `@aiviarium/parrot-api` has `agentsFacets` for that.
 
-The runtime keeps its state in one directory: the SQLite database, the link key, installed eggs and workspaces. [Configuration](reference/configuration.md) lists every file.
+The hub checks the facet against the interface document before it lists it, and forwards each call with the caller's principal. The service records who started a session and who answered a request. Who may call the facet at all is the hub's grants on it.
 
-A client can also be a program that provides functions. The runtime calls it during a turn, and the agent reaches it through the MCP server that Parrot injects into the agent CLI. The session functions `parrot.sessions.*` and `parrot.tasks.*` are always there; other functions come from clients and linked runtimes.
+A service connects in one of two ways:
 
-## Agents and drivers
-
-An agent exists only when its egg is installed. The runtime reads `<state_dir>/eggs` at start and asks each egg's `driver.kdl` how to run it.
-
-| `driver.kdl` | The runtime runs |
+| Way | When |
 | --- | --- |
-| `driver "builtin" name="acp"` | `parrot driver acp`, a core built into the binary |
-| `driver "builtin" name="tui"` | The TUI core in the runtime, with the egg's `profile.kdl` |
-| `driver "command" { run … }` | The program in the egg's variant folder for this OS and architecture |
+| `--hub URL --node ID` | It dials the hub as the node `ID`, with a link credential, and dials again whenever the session ends |
+| `--stdio` | A parent process started it and relays its facet, such as a host daemon that publishes it under its own node |
 
-The Claude, Codex, pi, opencode and T3 eggs each carry a program, `parrot-driver-<agent>`. The ACP and TUI cores are general: a data-only egg names the command to start and the CLI versions its data covers.
+[On Rookery hosts](rookery.md) says which one a Rookery host uses.
 
-Each driver reports the features it has, such as `session.stream`, `session.resume`, `session.fork`, `attachments` or `usage`. The runtime degrades what an agent lacks instead of failing. For example, a client asking to steer a turn on an agent without `session.steer` gets the prompt queued.
+## Providers
 
-A driver can also read the CLI's transcript beside the live protocol. That is how a session keeps its items when the agent CLI is restarted, and how TUI control gets content from a screen with no message stream.
+A provider runs one kind of agent CLI. It says what the CLI offers and starts it for a session. It also reads the sessions the CLI recorded. `Providers.list` returns each one with:
 
-## Sessions and bindings
-
-A session is what a person sees: one conversation, one workspace, one id. A binding is one run of it. Handing a session to another agent CLI, or moving it to another machine, makes a new binding and keeps the session id.
-
-| Session state | Means |
+| Field | Says |
 | --- | --- |
-| `starting` | The binding is starting |
-| `idle` | The CLI is ready for a prompt |
-| `running` | A turn runs |
-| `requires_action` | A blocking request waits for an answer |
-| `stopped` | No CLI runs; the log and workspace stay |
-| `lost` | The CLI vanished without an error the runtime could report |
-| `unrecognised` | Under TUI control, the screen matches no profile state |
-| `unknown` | The runtime can't tell yet |
+| `status` | Whether it can start sessions: `ready`, `missing`, `signedOut`, `unsupported` or `error`, with `detail` saying why |
+| `models`, `efforts`, `modes` | The settings a session can have, with their defaults |
+| `features` | What it can do, such as `steer`, `interrupt`, `resume`, `attach` or `liveModel` |
+| `commands` | Its slash commands and skills |
 
-A session can be a root, a child of another session, or an embedded subagent that the CLI started. The tree matters for requests, tasks, budgets and links. [Items and state](items.md) covers the state machine, turns, the queue and requests.
+A client offers only what `features` lists. [Providers](providers.md) has the contract a provider implements.
 
-## Workspaces
+## Sessions
 
-A session works in a `dir`, a git `worktree` or an `external` workspace that another system owns. The workspace is tracked by the runtime and can be listed, merged, removed and, across links, transferred. [Workspaces](workspaces.md) has the rules for each.
+`Sessions.start` starts a session: a provider, a folder, and optionally a model, effort, mode, labels and a first prompt. The service starts the CLI right away, so a CLI that cannot start fails the call and leaves nothing behind.
 
-## Eggs
+| Field | Is |
+| --- | --- |
+| `state` | `starting`, `idle`, `running`, `waiting`, `stopped`, `lost` or `unknown` |
+| `workspace` | The folder, its git checkout, branch and commit, and whether it is a linked worktree |
+| `labels` | Labels clients set, such as the project a session belongs to |
+| `native` | The provider's record of it: its own session id and transcript |
+| `live`, `following` | Whether a CLI of this service runs it, or the service follows a CLI it did not start |
+| `queued`, `requests` | Prompts waiting, and open requests |
+| `seq` | The sequence number of its last change |
 
-An egg is a package folder with a `package.kdl` and a `parrot` folder:
+`Sessions.list` and `Sessions.watchList` filter sessions. `under` keeps those in a folder and `root` those in a git checkout, and labels, provider and state narrow them further. A client scopes sessions to a project with them.
 
-```text
-claude/
-  package.kdl
-  parrot/
-    driver.kdl
-    options.kdl
-    levels.kdl
-    correlate.kdl
-    variants/linux-x86_64/parrot-driver-claude
-```
+A stopped session keeps its history. A prompt starts its CLI again and resumes the provider's record where the provider can. `Sessions.remove` forgets a session but leaves the provider's record alone.
 
-`package.kdl` declares a `parrot` target and one variant per platform. `driver.kdl` says how the driver runs, which CLI versions the data covers and which controls the agent has. `options.kdl`, `levels.kdl`, `limits.kdl` and `correlate.kdl` fill in what the CLI doesn't report itself.
+## Prompts and the queue
 
-An egg can declare a second target, `rookery`, with Ansible tasks that install the same CLI on a provisioned host ([Behind Rookery](rookery.md)).
+A prompt sent while no turn runs starts one. While a turn runs, `delivery` decides:
 
-Installing, removing and packing eggs is the `parrot eggs` command ([Command line](reference/cli.md#parrot-eggs)). [Writing a driver](writing-drivers.md) has the file formats and the driver protocol.
+| `delivery` | While a turn runs |
+| --- | --- |
+| `auto` | Steers when the provider can, and queues otherwise |
+| `queue` | Waits in the queue until the turn ends |
+| `steer` | Joins the running turn, or fails with `unimplemented` |
+| `interrupt` | Interrupts the turn and runs next |
 
-## Links and carriers
+The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent.
 
-A link connects two runtimes. They authenticate each other by key, encrypt end to end, and see the other's environment and offered sessions. The bytes travel over a carrier: SSH, any command, direct TCP, or a carrier egg for a platform's own channel. [Links](links.md) covers pairing, grants and containment.
+## Requests
 
-## Where Parrot stops
+When the agent asks a person something, the turn waits and the session's state is `waiting`. A request is an approval with choices, questions with options, a prompt for free input, or a sign-in. `Requests.answer` answers it. The service takes the first answer, and a later one fails with `aborted`. An interrupt, or the end of the turn, cancels the requests left open.
 
-Parrot has no user interface and no opinion about how a person should see a session. It doesn't provision machines, install agent CLIs on a host or sign them in. Rookery does that, and the eggs' `rookery` target is how the same package serves both. It also doesn't read what a package contributes beyond a driver egg or run a package's code as a plugin system.
+## Records and attaching
+
+Agent CLIs keep their own records of sessions, such as Claude Code's transcripts under `~/.claude/projects`. `Sessions.discover` lists the records of every provider that has the `attach` feature, those started outside Parrot among them. `Sessions.attach` makes one a session: its history comes from the record, with `transcript` as the items' source.
+
+While no CLI of the service runs an attached session, the service follows its record, so a CLI running in a terminal shows up as it works. A prompt stops following and resumes the session in a CLI of the service.
+
+## The store
+
+The service keeps sessions, turns and items in a SQLite database in its state directory, in the interface's own encoding. A restarted service lists every session as stopped, with its history. Requests belong to a running CLI and are not kept.

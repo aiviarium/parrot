@@ -1,0 +1,133 @@
+#!/usr/bin/env bun
+// The parrot command: serves the runtime on a hub or to a parent process, and prints the interface.
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { parseArgs } from "node:util"
+import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
+import { cbor } from "@aiviarium/sparrow"
+import type { Provider } from "./provider"
+import { builtinProviders } from "./providers"
+import { FakeProvider } from "./providers/fake"
+import { Runtime } from "./runtime"
+import { serveHub, serveStdio, VERSION } from "./serve"
+import { messageOf } from "./session"
+import { SqliteStore } from "./sqlite"
+import { MemoryStore } from "./store"
+
+const USAGE = `Usage:
+  parrot serve --hub URL --node ID [options]   serve on a Sparrow hub, as the node ID
+  parrot serve --stdio [options]               serve to the parent process on standard input and output
+  parrot interface [--hash | --ref-interfaces] write the parrot.agents interface document, its hash, or
+                                               the reference hub's ref.interfaces extension holding it, as hex
+  parrot version
+
+Options of serve:
+  --facet NAME             the facet's name: the node's id or a name under it (default: the node's id,
+                           or parrot with --stdio)
+  --credential-file FILE   the node's link credential (default: $PARROT_HUB_CREDENTIAL)
+  --state-dir DIR          where sessions are kept (default: $XDG_STATE_HOME/parrot)
+  --memory                 keep sessions in memory only
+  --fake                   add the fake provider, a scripted agent for trying a client
+  --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
+`
+
+const log = (m: string) => process.stderr.write(`parrot: ${m}\n`)
+
+function fail(message: string): never {
+  log(message)
+  process.exit(2)
+}
+
+async function main(argv: string[]) {
+  const [command, ...rest] = argv
+  switch (command) {
+    case "serve":
+      return serve(rest)
+    case "interface": {
+      const { values } = parseArgs({
+        args: rest,
+        options: { hash: { type: "boolean" }, "ref-interfaces": { type: "boolean" } },
+      })
+      if (values.hash) process.stdout.write(`${agentsInterface.hash}\n`)
+      else if (values["ref-interfaces"])
+        process.stdout.write(`${Buffer.from(cbor.encode([agentsDocument()])).toString("hex")}\n`)
+      else process.stdout.write(agentsDocument())
+      return
+    }
+    case "version":
+      process.stdout.write(`parrot ${VERSION} (${agentsInterface.name}@${agentsInterface.version})\n`)
+      return
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      process.stdout.write(USAGE)
+      return
+    default:
+      fail(`unknown command ${command}\n${USAGE}`)
+  }
+}
+
+async function serve(args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      hub: { type: "string" },
+      node: { type: "string" },
+      stdio: { type: "boolean" },
+      facet: { type: "string" },
+      "credential-file": { type: "string" },
+      "state-dir": { type: "string" },
+      memory: { type: "boolean" },
+      fake: { type: "boolean" },
+      "fake-transcripts": { type: "string" },
+    },
+  })
+  if (!!values.hub === !!values.stdio) fail(`serve needs one of --hub and --stdio\n${USAGE}`)
+  if (values.hub && !values.node) fail("--hub needs --node, the node's id on the hub")
+
+  const providers: Provider[] = builtinProviders()
+  if (values.fake || values["fake-transcripts"])
+    providers.push(
+      new FakeProvider({
+        ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
+      }),
+    )
+  const stateDir =
+    values["state-dir"] ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "parrot")
+  const store = values.memory ? new MemoryStore() : new SqliteStore(join(stateDir, "parrot.db"))
+  const runtime = new Runtime({ providers, store, log })
+
+  const ac = new AbortController()
+  const stop = () => ac.abort()
+  process.once("SIGINT", stop)
+  process.once("SIGTERM", stop)
+  try {
+    if (values.stdio) await serveStdio(runtime, values.facet ?? "parrot", log)
+    else {
+      const credential = values["credential-file"]
+        ? (await Bun.file(values["credential-file"]).text()).trim()
+        : process.env.PARROT_HUB_CREDENTIAL
+      if (!credential)
+        fail("the hub needs the node's credential: --credential-file FILE or $PARROT_HUB_CREDENTIAL")
+      await serveHub(runtime, {
+        url: values.hub!,
+        node: values.node!,
+        facet: values.facet ?? values.node!,
+        credential,
+        signal: ac.signal,
+        log,
+      })
+    }
+  } finally {
+    await runtime.close()
+  }
+}
+
+main(process.argv.slice(2)).then(
+  () => process.exit(0),
+  (e) => {
+    log(messageOf(e))
+    process.exit(1)
+  },
+)

@@ -1,95 +1,82 @@
 # Getting started
 
-This walkthrough starts a runtime, installs one agent, creates a session and answers what the agent asks. It uses Claude Code as the example; any [driver](drivers/claude.md) works the same way.
+This page runs a Sparrow hub on your machine, serves the fake provider on it and starts a session from TypeScript. It needs Bun 1.3 or later and Go 1.24 or later for the hub.
 
-## 1. Install an agent
-
-```bash
-parrot eggs install aiviarium/claude
-parrot eggs list
-```
-
-With a checkout or a local registry, see [Install](install.md). The agent's CLI, `claude` here, has to be on `PATH` and signed in. Parrot drives the CLI; it doesn't install or sign in to it.
-
-## 2. Start the runtime
+## Build
 
 ```bash
-parrot serve
+git clone --recurse-submodules https://github.com/aiviarium/parrot
+cd parrot
+bun install
+go build -C deps/sparrow/go -o "$PWD/.cache/sparrow" ./cmd/sparrow
 ```
 
-`parrot serve` opens the local socket and keeps the state directory in `~/.local/state/parrot` on Linux, `~/Library/Application Support/parrot` on macOS and `%LOCALAPPDATA%\parrot` on Windows. Everything else in this page talks to that socket.
+`.cache/sparrow` is the reference hub, built from the Sparrow commit Parrot pins.
 
-| Flag | Does |
-| --- | --- |
-| `--state-dir <DIR>` | Uses this state directory instead of the default |
-| `--ws <ADDR>` | Also serves WebSocket on a loopback address, such as `127.0.0.1:7420` |
-| `--link-listen <ADDR>` | Accepts links from other runtimes over TCP, such as `0.0.0.0:7421` |
-| `--workspace-root <DIR>` | Puts workspaces that arrive over a link here, `workspaces` in the state directory by default |
+## Start a hub
 
-## 3. Look around
-
-In a second terminal:
+Write a configuration with an administrator and a person, both with made-up tokens, and start the hub:
 
 ```bash
-parrot agents      # every agent an installed egg provides
-parrot sessions    # every session this runtime owns
+mkdir -p .cache/hub
+cat > .cache/hub/hub.json <<'EOF'
+{
+  "websocket": "127.0.0.1:7600",
+  "websocketPlain": true,
+  "dataDir": ".cache/hub/data",
+  "bootstrap": [{ "principal": "user:admin", "credential": "local-admin-token" }],
+  "tokens": [{ "token": "local-alice-token", "principal": "user:alice" }]
+}
+EOF
+.cache/sparrow hub -config .cache/hub/hub.json
 ```
 
-`parrot agents` shows the agent id, its driver and the CLI version the driver data covers. An empty table means no egg is installed; the protocol's `agent/list` also returns a hint that says how to install one.
+## Register the service
 
-## 4. Start a session
+In another terminal, store the service's link credential in the hub and commit a document with its node, its grants and the interface document:
 
 ```bash
-parrot new claude --dir ~/src/notes --title "First session"
+admin=".cache/sparrow admin -url ws://127.0.0.1:7600/sparrow/ws -token local-admin-token"
+head -c 32 /dev/urandom | base64 | tr -d '\n' > .cache/hub/link
+$admin set-secret parrot-link - < .cache/hub/link
+cat > .cache/hub/doc.json <<EOF
+{
+  "nodes": { "parrot.local": { "link": { "credential": "parrot-link" } } },
+  "policy": [["user:alice", "parrot.local", "use"]],
+  "extensions": { "ref.interfaces": "$(bun packages/parrot-service/src/cli.ts interface --ref-interfaces)" }
+}
+EOF
+$admin commit .cache/hub/doc.json
 ```
 
-`new` prints the session id, such as `ses_01J8Q4T7N3K2M9X8C6V5B4A3S2`. The agent works in the folder given to `--dir`, which is the current folder when left out. The session starts at once.
+`ref.interfaces` is the list of interface documents the hub holds, as hex. The hub checks the service's `implements` claim against it.
 
-Send a prompt:
+## Serve
 
 ```bash
-parrot prompt ses_01J8Q4T7N3K2M9X8C6V5B4A3S2 "List the files here and explain what this project does."
+bun packages/parrot-service/src/cli.ts serve --fake --memory \
+  --hub ws://127.0.0.1:7600/sparrow/ws --node parrot.local --credential-file .cache/hub/link
 ```
 
-`prompt` returns when the runtime accepts the message, not when the turn ends. The disposition says what happened: `started`, `steered` or `queued`. To follow the session, watch it in another terminal:
+`--memory` keeps sessions in memory. Without it, they go to `$XDG_STATE_HOME/parrot`.
+
+## Start a session
+
+`packages/parrot-service/examples/hello.ts` signs in as `user:alice`, starts a session with the fake provider in the current folder and prints what streams in:
 
 ```bash
-parrot watch ses_01J8Q4T7N3K2M9X8C6V5B4A3S2
+bun packages/parrot-service/examples/hello.ts
 ```
 
-`watch` prints a snapshot, then a line for each change: items as they finish, states, turns, requests and the queue. Stop it with Ctrl-C, or use `--until idle` to stop once the session is idle.
-
-## 5. Answer a request
-
-An approval, a question or a plan arrives as a request. The agent's turn waits while a blocking request is open.
-
-```bash
-parrot requests
-parrot answer req_01J8Q4WA1B2C3D4E5F6G7H8J9K allow   # a choice id the request lists
+```ts
+const [facet] = agentsFacets(session.peerSchema!)
+const parrot = new AgentsClient(session, facet.name)
+const s = await parrot.call("Sessions.start", {
+  provider: "fake",
+  cwd: process.cwd(),
+  prompt: { text: "[[think:Where to begin]] [[command:ls]] [[text:Here is the folder.]]" },
+})
+for await (const e of parrot.stream("Sessions.watch", { session: s.id })) console.log(e.body.variant)
 ```
 
-`answer` takes a choice id that the request lists, or an object as JSON for a question with parts. The session moves back from `requires_action` to `running` when the CLI accepts it. `parrot watch` shows both changes.
-
-## 6. Change an option
-
-```bash
-parrot options ses_01J8Q4T7N3K2M9X8C6V5B4A3S2
-parrot set ses_01J8Q4T7N3K2M9X8C6V5B4A3S2 permissionMode plan
-```
-
-The value is JSON when it parses, else a string. `options` lists what the agent offers, which values apply at once and which apply at the next turn.
-
-## 7. Stop and restart
-
-```bash
-parrot cancel ses_01J8Q4T7N3K2M9X8C6V5B4A3S2   # interrupt the turn and pause the queue
-parrot stop ses_01J8Q4T7N3K2M9X8C6V5B4A3S2     # end the CLI; the session and its log stay
-```
-
-A later `parrot prompt` to a stopped session starts it again, resuming the CLI session where the agent supports it. Stop the runtime with Ctrl-C.
-
-## Connect a program
-
-`parrot connect` relays standard input and output to the local socket. A client that speaks the protocol over stdio can run `parrot connect` instead of opening the socket itself, as the TypeScript client does with `Client.overStdio("parrot", ["connect"])`.
-
-`parrot connect --link` relays to the link endpoint for a carrier, which is how SSH and command carriers reach a runtime ([Links](links.md)).
+It prints the providers, then the session, the turn and every item as it streams in, and stops once the session is idle. Change the prompt to `[[approve:make]]` and answer with `Requests.answer`, or to `[[hold]]` and steer the turn with a second prompt. [Providers](providers.md#the-fake-provider) lists every directive.

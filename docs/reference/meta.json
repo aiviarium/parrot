@@ -1,4 +1,4 @@
 {
   "title": "Reference",
-  "pages": ["cli", "protocol", "client", "agents", "configuration", "crates"]
+  "pages": ["interface", "api", "service", "agents"]
 }

@@ -1,0 +1,3 @@
+[submodule "deps/sparrow"]
+	path = deps/sparrow
+	url = https://github.com/aiviarium/sparrow.git
