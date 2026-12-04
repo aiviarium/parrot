@@ -23,6 +23,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@aiviarium/parrot-agents": "workspace:*",
     "@aiviarium/parrot-api": "workspace:*",
     "@aiviarium/sparrow": "workspace:*"
   },

@@ -1,0 +1,472 @@
+// Claude Code, in its programmatic mode: `claude -p` speaking stream-json on standard input and output, with
+// permission prompts sent to us as control requests (`--permission-prompt-tool stdio`). Sessions started
+// elsewhere are read from the CLI's transcripts under `~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`.
+import { open as openFile, readdir, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { basename, join } from "node:path"
+import { type ClaudeOffer, ClaudeProtocol, INHERITED } from "@aiviarium/parrot-agents/claude"
+import { ClaudeTranscript } from "@aiviarium/parrot-agents/claude-transcript"
+import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { CliProcess, probe } from "../cli-process"
+import type {
+  Binding,
+  PromptPayload,
+  Provider,
+  ProviderInfo,
+  Recorded,
+  Settings,
+  Sink,
+  StartOptions,
+  TurnEnd,
+} from "../provider"
+import { LineTail } from "../tail"
+
+export interface ClaudeOptions {
+  /** The command that runs Claude Code. `claude` on the PATH by default. */
+  command?: string[]
+  /** Claude Code's config folder. `$CLAUDE_CONFIG_DIR`, or `~/.claude`. */
+  configDir?: string
+  /** Variables added to the CLI's environment. */
+  env?: Record<string, string>
+}
+
+/** How long what the CLI said about itself is trusted before it is asked again. */
+const PROBE_TTL_MS = 5 * 60_000
+/** How long the CLI may take to answer `initialize` after it starts. */
+const START_TIMEOUT_MS = 60_000
+/** How much of a transcript is read to describe it. */
+const HEAD_BYTES = 64 * 1024
+
+const FEATURES: Feature[] = [
+  "steer",
+  "interrupt",
+  "resume",
+  "attach",
+  "follow",
+  "images",
+  "files",
+  "liveModel",
+  "liveEffort",
+  "liveMode",
+  "usage",
+]
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+
+/** The models before a CLI has said which it offers: the aliases every version takes. */
+const MODELS: Choice[] = [
+  { id: "opus", label: "Opus", efforts: EFFORTS },
+  { id: "sonnet", label: "Sonnet", efforts: EFFORTS },
+  { id: "haiku", label: "Haiku", efforts: [] },
+]
+
+const choice = (id: string, label: string, description: string): Choice => ({
+  id,
+  label,
+  description,
+  efforts: [],
+})
+
+/** Permission modes since 2.1.300, when `manual` and `auto` replaced `default`. */
+const MODES: Choice[] = [
+  choice("manual", "Ask first", "Ask before edits and commands"),
+  choice("auto", "Auto", "A classifier decides what to ask about"),
+  choice("acceptEdits", "Accept edits", "Edit files without asking"),
+  choice("plan", "Plan", "Plan without changing anything"),
+  choice("dontAsk", "Don't ask", "Deny whatever would need asking"),
+  choice("bypassPermissions", "Bypass permissions", "Never ask"),
+]
+const OLD_MODES: Choice[] = [
+  choice("default", "Ask first", "Ask before edits and commands"),
+  ...MODES.slice(2),
+]
+
+/** Claude Code's folder name for a working directory. */
+export const projectFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-")
+
+export class ClaudeProvider implements Provider {
+  readonly id = "claude"
+  private probed: { at: number; info: Promise<ProviderInfo> } | undefined
+  private offer: { models?: Choice[]; commands?: Command[] } = {}
+  private readonly command: string[]
+  readonly configDir: string
+
+  constructor(private readonly o: ClaudeOptions = {}) {
+    this.command = o.command ?? ["claude"]
+    this.configDir = o.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
+  }
+
+  /** The environment the CLI runs in: ours without a parent Claude Code's markers, and the config folder. */
+  env(): Record<string, string | undefined> {
+    const env: Record<string, string | undefined> = {
+      ...process.env,
+      ...this.o.env,
+      CLAUDE_CONFIG_DIR: this.configDir,
+    }
+    for (const v of INHERITED) delete env[v]
+    return env
+  }
+
+  async info(): Promise<ProviderInfo> {
+    if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
+      this.probed = { at: Date.now(), info: this.probe() }
+    const base = await this.probed.info
+    return {
+      ...base,
+      models: this.offer.models ?? base.models,
+      commands: this.offer.commands ?? base.commands,
+    }
+  }
+
+  private async probe(): Promise<ProviderInfo> {
+    const info: ProviderInfo = {
+      id: this.id,
+      label: "Claude Code",
+      status: "ready",
+      features: FEATURES,
+      models: MODELS,
+      efforts: EFFORTS.map((e) => ({
+        id: e,
+        label: e === "xhigh" ? "Extra high" : e[0]!.toUpperCase() + e.slice(1),
+        efforts: [],
+      })),
+      modes: MODES,
+      commands: [],
+    }
+    const v = await probe([...this.command, "--version"], this.env())
+    if ("error" in v || v.code !== 0) {
+      return {
+        ...info,
+        status: "missing",
+        detail: `${this.command[0]} --version failed: install Claude Code, or put it on the PATH`,
+      }
+    }
+    const version = v.stdout.match(/\d+\.\d+\.\d+/)?.[0]
+    if (version) info.version = version
+    const [major = 0, minor = 0, patch = 0] = (version ?? "0.0.0").split(".").map(Number)
+    if (major < 2 || (major === 2 && minor < 1))
+      return {
+        ...info,
+        status: "unsupported",
+        detail: `Claude Code ${version} is older than 2.1, which the provider needs`,
+      }
+    if (major === 2 && minor === 1 && patch < 300) info.modes = OLD_MODES
+    const env = this.env()
+    if (!env.ANTHROPIC_API_KEY && !env.CLAUDE_CODE_OAUTH_TOKEN) {
+      // Only `loggedIn` is read, so the account's details stay out of the service.
+      const a = await probe([...this.command, "auth", "status", "--json"], env)
+      let loggedIn: unknown
+      if ("stdout" in a)
+        try {
+          loggedIn = JSON.parse(a.stdout).loggedIn
+        } catch {}
+      if (loggedIn === false)
+        return { ...info, status: "signedOut", detail: "Claude Code is not signed in: run claude to sign in" }
+    }
+    return info
+  }
+
+  /** What a running CLI said it offers, which every later listing shows. */
+  learn(offer: ClaudeOffer) {
+    if (offer.models?.length) this.offer.models = offer.models
+    if (offer.commands) this.offer.commands = offer.commands
+  }
+
+  async start(opts: StartOptions, sink: Sink): Promise<Binding> {
+    // Since 2.1.300 the CLI takes `manual` and reports the same mode as `default`, its older name.
+    const manual = (await this.info()).modes.some((m) => m.id === "manual")
+    const b = new ClaudeBinding(this, opts, manual ? renamingDefault(sink) : sink)
+    await b.spawn(opts.resume?.id)
+    return b
+  }
+
+  /** The transcript of a session, where the CLI writes it. */
+  transcript(cwd: string, id: string) {
+    return join(this.configDir, "projects", projectFolder(cwd), `${id}.jsonl`)
+  }
+
+  async discover(q: { under?: string; limit?: number }): Promise<Recorded[]> {
+    const root = join(this.configDir, "projects")
+    const prefix = q.under ? projectFolder(q.under.replace(/\/$/, "")) : ""
+    const folders = (await readdir(root, { withFileTypes: true }).catch(() => [])).filter(
+      (d) => d.isDirectory() && d.name.startsWith(prefix),
+    )
+    const files: { path: string; at: Date }[] = []
+    for (const f of folders) {
+      const dir = join(root, f.name)
+      for (const name of await readdir(dir).catch(() => [] as string[])) {
+        if (!name.endsWith(".jsonl")) continue
+        const st = await stat(join(dir, name)).catch(() => undefined)
+        if (st?.isFile()) files.push({ path: join(dir, name), at: st.mtime })
+      }
+    }
+    files.sort((a, b) => b.at.getTime() - a.at.getTime())
+    const limit = q.limit ?? 50
+    const out: Recorded[] = []
+    for (const f of files) {
+      if (out.length >= limit) break
+      const meta = await describe(f.path)
+      if (!meta.cwd || !meta.title) continue
+      if (q.under && !within(meta.cwd, q.under)) continue
+      out.push({
+        native: { id: basename(f.path, ".jsonl"), path: f.path },
+        cwd: meta.cwd,
+        title: meta.title,
+        updatedAt: f.at,
+      })
+    }
+    return out
+  }
+
+  async open(native: NativeRef, sink: Sink, o: { follow: boolean; signal: AbortSignal }): Promise<Recorded> {
+    const path = native.path ?? (await this.find(native.id))
+    if (!path)
+      throw new Error(`no transcript of session ${native.id} under ${join(this.configDir, "projects")}`)
+    const reader = new ClaudeTranscript(sink)
+    const tail = new LineTail(path, (l) => reader.line(l))
+    await tail.read()
+    if (!reader.meta.cwd) throw new Error(`${path} is not a Claude Code transcript`)
+    if (o.follow) tail.follow(o.signal)
+    return {
+      native: { id: native.id, path },
+      cwd: reader.meta.cwd,
+      title: reader.meta.title ?? "",
+      updatedAt: (await stat(path)).mtime,
+    }
+  }
+
+  private async find(id: string): Promise<string | undefined> {
+    const root = join(this.configDir, "projects")
+    for (const d of await readdir(root).catch(() => [] as string[])) {
+      const path = join(root, d, `${id}.jsonl`)
+      if (
+        await stat(path)
+          .then((s) => s.isFile())
+          .catch(() => false)
+      )
+        return path
+    }
+    return undefined
+  }
+
+  get cliCommand() {
+    return this.command
+  }
+}
+
+/** The session's folder and title, from the start of its transcript. */
+async function describe(path: string): Promise<{ cwd?: string; title?: string }> {
+  const f = await openFile(path, "r").catch(() => undefined)
+  if (!f) return {}
+  try {
+    const buf = Buffer.alloc(HEAD_BYTES)
+    const { bytesRead } = await f.read(buf, 0, HEAD_BYTES, 0)
+    const lines = buf.subarray(0, bytesRead).toString("utf8").split("\n")
+    if (bytesRead === HEAD_BYTES) lines.pop()
+    const reader = new ClaudeTranscript(QUIET)
+    for (const l of lines) {
+      reader.line(l)
+      if (reader.meta.cwd && reader.meta.title) break
+    }
+    return reader.meta
+  } finally {
+    await f.close()
+  }
+}
+
+/** The sink with the mode `default` reported as `manual`. */
+function renamingDefault(sink: Sink): Sink {
+  return { ...sink, settings: (s) => sink.settings(s.mode === "default" ? { ...s, mode: "manual" } : s) }
+}
+
+/** A sink that drops everything, for reading a transcript's description alone. */
+const QUIET: Sink = {
+  item() {},
+  patch() {},
+  delta() {},
+  removed() {},
+  request() {},
+  withdrawn() {},
+  turnStarted() {},
+  turnEnded() {},
+  usage() {},
+  native() {},
+  settings() {},
+  exited() {},
+}
+
+function within(path: string, folder: string) {
+  const f = folder.replace(/\/$/, "")
+  return path === f || path.startsWith(`${f}/`)
+}
+
+/** One run of `claude -p` for a session. */
+export class ClaudeBinding implements Binding {
+  private proc: CliProcess | undefined
+  private protocol: ClaudeProtocol | undefined
+  private running = false
+  /** Messages written that the CLI has not yet taken. */
+  private untaken = 0
+  private interrupting = false
+  /** The CLI is being started again to apply settings, so its exit is not an end. */
+  private respawning = false
+  private closing = false
+  /** The CLI is starting: a failure then is the start's error, not an end of the session. */
+  private starting = false
+  private settings: Settings
+  private pending: Settings | undefined
+  private sessionId: string | undefined
+
+  constructor(
+    private readonly provider: ClaudeProvider,
+    private readonly opts: StartOptions,
+    private readonly sink: Sink,
+  ) {
+    this.settings = { model: opts.model, effort: opts.effort, mode: opts.mode }
+  }
+
+  /** Starts the CLI, resuming the session when it has one, and waits until it answers. */
+  async spawn(resume: string | undefined) {
+    this.starting = true
+    try {
+      await this.launch(resume)
+    } finally {
+      this.starting = false
+    }
+  }
+
+  private async launch(resume: string | undefined) {
+    const id = resume ?? crypto.randomUUID()
+    const args = [
+      "-p",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--replay-user-messages",
+      "--permission-prompt-tool",
+      "stdio",
+      ...(resume ? ["--resume", resume] : ["--session-id", id]),
+      ...(this.settings.model ? ["--model", this.settings.model] : []),
+      ...(this.settings.effort ? ["--effort", this.settings.effort] : []),
+      ...(this.settings.mode ? ["--permission-mode", this.settings.mode] : []),
+    ]
+    const protocol = new ClaudeProtocol(this.sink, (l) => this.proc?.write(l), {
+      onTurnEnd: (end) => this.turnEnded(end),
+      onReplay: () => {
+        this.untaken = Math.max(0, this.untaken - 1)
+      },
+      onOffer: (o) => this.provider.learn(o),
+    })
+    protocol.sessionId = id
+    this.protocol = protocol
+    let proc: CliProcess
+    try {
+      proc = await CliProcess.start([...this.provider.cliCommand, ...args], {
+        cwd: this.opts.cwd,
+        env: this.provider.env(),
+        onLine: (l) => protocol.line(l),
+      })
+    } catch (e) {
+      throw new Error(`cannot start ${this.provider.cliCommand[0]}: ${(e as Error).message}`)
+    }
+    this.proc = proc
+    const exited = proc.exited.then((x) => {
+      protocol.closed(`Claude Code exited${x.stderr ? `: ${x.stderr}` : ""}`)
+      return x
+    })
+    void exited.then((x) => this.exited(proc, x.code, x.stderr))
+    try {
+      await protocol.initialize(START_TIMEOUT_MS)
+    } catch (e) {
+      await proc.stop(500)
+      const x = await exited
+      throw new Error(x.stderr || (e as Error).message)
+    }
+    this.sessionId = id
+    this.sink.native({ id, path: this.provider.transcript(this.opts.cwd, id) })
+  }
+
+  async send(prompt: PromptPayload) {
+    this.running = true
+    this.interrupting = false
+    this.write(prompt)
+  }
+
+  async steer(prompt: PromptPayload) {
+    this.write(prompt)
+  }
+
+  async interrupt() {
+    if (!this.running) return
+    this.interrupting = true
+    await this.protocol!.request("interrupt", {}, 15_000)
+  }
+
+  async answer(request: string, answer: Answer) {
+    if (!this.protocol!.answer(request, answer)) throw new Error(`Claude Code has no open request ${request}`)
+  }
+
+  async configure(s: Settings) {
+    Object.assign(this.settings, s)
+    if (s.model) await this.protocol!.request("set_model", { model: s.model })
+    if (s.mode) await this.protocol!.request("set_permission_mode", { mode: s.mode })
+    // The effort is a flag of the CLI: it takes effect when the CLI starts again, before the next turn.
+    if (s.effort) {
+      if (this.running) this.pending = { ...this.pending, effort: s.effort }
+      else await this.respawn()
+    }
+  }
+
+  async close() {
+    this.closing = true
+    await this.proc?.stop()
+  }
+
+  private write(prompt: PromptPayload) {
+    this.untaken++
+    this.proc!.write(this.protocol!.userMessage(prompt))
+  }
+
+  private turnEnded(end: TurnEnd) {
+    const status = this.interrupting && end.status !== "failed" ? "interrupted" : end.status
+    this.sink.turnEnded({ ...end, status })
+    // A message the CLI had not taken when the turn ended starts a turn of its own.
+    if (this.untaken > 0) {
+      this.sink.turnStarted()
+      return
+    }
+    this.running = false
+    this.interrupting = false
+    if (this.pending) {
+      this.pending = undefined
+      void this.respawn().catch((e) => {
+        this.sink.exited(`Claude Code did not start again: ${(e as Error).message}`)
+      })
+    }
+  }
+
+  /** Starts the CLI again on the same session, so flags that changed take effect. */
+  private async respawn() {
+    const old = this.proc
+    this.respawning = true
+    try {
+      await old?.stop()
+      await this.spawn(this.sessionId)
+    } finally {
+      this.respawning = false
+    }
+  }
+
+  private exited(proc: CliProcess, code: number | null, stderr: string) {
+    if (proc !== this.proc || this.closing) {
+      if (this.closing && proc === this.proc) this.sink.exited()
+      return
+    }
+    if (this.respawning || this.starting) return
+    this.running = false
+    this.sink.exited(code === 0 ? undefined : stderr || `Claude Code exited with code ${code}`)
+  }
+}

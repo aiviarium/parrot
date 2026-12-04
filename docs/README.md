@@ -12,6 +12,7 @@ It is for people building a client over coding agents, running the service on th
 | [Concepts](concepts.md) | The service, providers, sessions, turns, items and requests |
 | [Items and events](items.md) | What a session holds, and how a client follows it |
 | [Providers](providers.md) | What a provider does, and the fake one |
+| [Claude Code](claude-code.md) | The `claude` provider |
 | [On Rookery hosts](rookery.md) | Where the service runs, and how it reaches the hub |
 | [From the prototype](from-the-prototype.md) | Where Parrot came from, and what changed on the way |
 | [The interface](reference/interface.md) | Every method and type of `parrot.agents@1` |

@@ -1,26 +1,31 @@
 # Protocol translators
 
-`@aiviarium/parrot-agents` translates the wire protocols of agent CLIs into one item and state model. A translator reads the CLI's messages and reports items, state changes, requests and usage to a `Reporter` object you supply. It starts no processes and owns no I/O, so a test can feed it recorded lines.
+`@aiviarium/parrot-agents` translates the wire protocols of agent CLIs into the `parrot.agents` model of items, requests and turns. A translator reads the CLI's messages and reports what it did to an object you supply. It starts no processes and owns no I/O, so a test can feed it recorded lines. The providers of the service ([Providers](../providers.md)) put a translator between a CLI and the runtime.
 
-The package has no runtime dependencies. The modules are TypeScript sources with no build step.
+The package's only dependency is the types of `@aiviarium/parrot-api`. The modules are TypeScript sources with no build step.
 
 ## Modules
 
 | Module | CLI | Protocol | Checked against |
 | --- | --- | --- | --- |
-| `@aiviarium/parrot-agents/claude` | Claude Code | `stream-json` over stdio | CLI 2.1.325 |
+| `@aiviarium/parrot-agents/claude` | Claude Code | `stream-json` over stdio | CLI 2.1.336 |
 | `@aiviarium/parrot-agents/codex` | Codex | app server, JSON-RPC 2.0 without the `jsonrpc` field | CLI 0.167.1 |
 | `@aiviarium/parrot-agents/acp` | Any ACP agent | Agent Client Protocol, version 1 | schema 2.6.0, `claude-agent-acp` 0.107.0 |
 | `@aiviarium/parrot-agents/pi` | Pi | RPC mode, `pi --mode rpc` | Pi 1.5.1 |
-| `@aiviarium/parrot-agents/claude-transcript` | Claude Code | Session transcript, JSONL | CLI 2.1.325 |
+| `@aiviarium/parrot-agents/claude-transcript` | Claude Code | Session transcript, JSONL | CLI 2.1.336 |
 | `@aiviarium/parrot-agents/codex-transcript` | Codex | Rollout file under `sessions/` | CLI 0.167.1 |
-| `@aiviarium/parrot-agents/types` | | Shared types | |
+| `@aiviarium/parrot-agents/sink` | | `Sink`, what translators report to | |
+| `@aiviarium/parrot-agents/types` | | Shared types of the older translators | |
 
 Each module's header describes the messages it sends and reads.
 
+## The sink
+
+The Claude Code translator and its transcript reader report to a `Sink`, the same object the service gives each run of a CLI. Its methods take `parrot.agents` values: `item(id, body)` with an `ItemBody`, `request(id, body)` with a `RequestBody`, and `turnEnded(end)` with the turn's status, stop reason and usage. [Providers](../providers.md#the-contract) lists them all. Item and request ids are the CLI's own, such as a tool call's id, so the live protocol and the transcript give an item the same id.
+
 ## The reporter
 
-Every translator calls the same six methods:
+The Codex, Pi and ACP translators report to the older `Reporter`, with six methods:
 
 | Method | Reports |
 | --- | --- |
@@ -52,7 +57,7 @@ The models, modes, efforts, commands and skills of the agent travel in `meta` as
 
 ## Transcript readers
 
-Claude Code and Codex write a transcript for each session. `ClaudeTranscript` and `CodexTranscript` read one line at a time and pass the content to the same translator that reads the live protocol, so items look the same from either source. A line returns a `LineResult` when it says something that isn't an item: a prompt, the end of a turn or the CLI's session id.
+Claude Code and Codex write a transcript for each session. `ClaudeTranscript` and `CodexTranscript` read one line at a time and pass the content to the same translator that reads the live protocol, so items look the same from either source. `ClaudeTranscript` reports prompts and the ends of turns to its sink too, and keeps the session's id, folder and title in `meta`. A line of `CodexTranscript` returns a `LineResult` when it says something that isn't an item: a prompt, the end of a turn or the CLI's session id.
 
 ## Fake CLIs
 

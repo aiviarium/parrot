@@ -1,68 +1,41 @@
 // Claude Code's stream-json protocol (`claude -p --input-format stream-json --output-format stream-json
-// --verbose --include-partial-messages --permission-prompt-tool stdio`), checked against CLI 2.1.325:
+// --verbose --include-partial-messages --replay-user-messages --permission-prompt-tool stdio`), checked
+// against CLI 2.1.336:
 //
 // - In: one JSON object per line. `{"type":"user","message":{"role":"user","content":[...]}}` sends a
-//   message (also while a turn runs: the CLI takes it at its next step, which is how steering works).
+//   message, also while a turn runs: the CLI takes it at its next step, which is how steering works.
 //   `{"type":"control_request","request_id","request":{"subtype":...}}` asks the CLI something:
 //   `initialize` (answers with its commands, models and permission mode), `interrupt`,
 //   `set_permission_mode {mode}`, `set_model {model}`.
-// - Out: `system` (`init` at the start of each query, with the session id, model, mode, tools, skills
-//   and slash commands), `stream_event` (the API's streaming events: text and thinking deltas),
+// - Out: `system` (`init` at the start of each query, with the session id, model, mode, skills and slash
+//   commands; `compact_boundary`), `stream_event` (the API's streaming events: text and thinking deltas),
 //   `assistant` (whole content blocks; several messages share one message id, one block each), `user`
-//   (tool results), `result` (the end of a turn, with usage and cost), `control_response` (answers to
-//   ours) and `control_request` (`can_use_tool`: a permission prompt, AskUserQuestion's questions and
-//   ExitPlanMode's plan come this way; we answer with a `control_response` whose `response` is
-//   `{behavior:"allow",updatedInput}` or `{behavior:"deny",message}`), and `control_cancel_request`.
+//   (tool results, and with --replay-user-messages each message the CLI took), `result` (the end of a
+//   turn, with usage and cost), `control_response` (answers to ours), `control_request` (`can_use_tool`:
+//   a permission prompt; AskUserQuestion's questions and ExitPlanMode's plan come this way too; the answer
+//   is a `control_response` whose `response` is `{behavior:"allow",updatedInput}` or
+//   `{behavior:"deny",message}`), and `control_cancel_request`.
 //
-// `ClaudeProtocol` turns those into session items. It knows nothing of processes, so the tests feed it
-// recorded lines.
-import type { Answer, Capabilities, DriverInput, HarnessCommand, Usage } from "./types"
-
-/** The part of ctx.session the protocol reports to. */
-export interface Reporter {
-  item(item: { id: string; kind: string; [k: string]: unknown }): void
-  delta(id: string, text: string, field?: string): void
-  patch(id: string, patch: Record<string, unknown>): void
-  state(state: "idle" | "working" | "awaitingApproval" | "awaitingInput", detail?: string): void
-  meta(meta: {
-    cliSession?: string
-    model?: string
-    mode?: string
-    capabilities?: Capabilities
-    usage?: Usage
-  }): void
-  turnEnd(error?: string): void
-}
+// `ClaudeProtocol` turns those into parrot.agents items and requests on a Sink. It knows nothing of
+// processes, so the tests feed it recorded lines, and the transcript reader feeds it a transcript's.
+import type {
+  Answer,
+  AnswerChoice,
+  Choice,
+  Command,
+  FileEdit,
+  ItemBody,
+  RequestBody,
+  Subject,
+  Usage,
+} from "@aiviarium/parrot-api"
+import type { PromptPayload, Sink, TurnEnd } from "./sink"
 
 type Json = Record<string, any>
 
-interface Pending {
-  kind: "approval" | "question" | "plan"
-  tool: string
-  input: Json
-  suggestions?: unknown[]
-}
-
 /**
- * Mode ids as sessions use them and as Claude Code names them. Since 2.1.3xx the CLI has no `default`
- * mode: its own default is `auto` (a classifier decides what to ask about), and asking before edits and
- * commands is `manual`. The session id for "ask first" stays `default`, so stored sessions and settings
- * keep their meaning. `cliMode` maps a session id to the CLI's, `sessionMode` the other way.
- */
-export function cliMode(mode: string | undefined | null): string | undefined {
-  if (!mode) return undefined
-  return mode === "default" ? "manual" : mode
-}
-
-export function sessionMode(mode: string | undefined | null): string | undefined {
-  if (!mode) return undefined
-  return mode === "manual" ? "default" : mode
-}
-
-/**
- * What a CLI started by a host must not inherit: the markers of a Claude Code the host itself may run in
- * (a host started from a Claude Code terminal). With them the CLI thinks it is a child session and keeps
- * no transcript, so there is nothing to read and nothing can resume.
+ * What a CLI started by a host must not inherit: the markers of a Claude Code the host itself may run in.
+ * With them the CLI thinks it is a child session and keeps no transcript, so nothing can be read or resumed.
  */
 export const INHERITED = [
   "CLAUDECODE",
@@ -78,18 +51,39 @@ export const INHERITED = [
   "CLAUDE_EFFORT",
 ]
 
-/** The command line run through `env -u …`, so it starts without those. */
-export function clean(command: string[]): string[] {
-  return ["env", ...INHERITED.flatMap((v) => ["-u", v]), ...command]
+/** The longest tool output kept in an item. */
+const OUTPUT_MAX = 64 * 1024
+
+/** What the CLI says it offers: from `initialize` and `system init`. */
+export interface ClaudeOffer {
+  models?: Choice[]
+  commands?: Command[]
 }
 
-/** The longest tool output kept in an item. */
-const OUTPUT_MAX = 20_000
+export interface ClaudeOptions {
+  /** Called with the end of every turn. The sink's turnEnded by default. */
+  onTurnEnd?: (end: TurnEnd) => void
+  /** Called for each user message the CLI took and replayed. */
+  onReplay?: () => void
+  /** Called with what the CLI offers whenever it says. */
+  onOffer?: (offer: ClaudeOffer) => void
+}
+
+interface Pending {
+  kind: "approval" | "question" | "plan"
+  tool: string
+  input: Json
+  toolUse?: string
+  suggestions?: unknown[]
+  questions?: string[]
+}
+
+/** What an item made from a tool call is, so its result lands in the right fields. */
+type ToolKind = "command" | "fileChange" | "web" | "subagent" | "plan" | "tool" | "none"
 
 export class ClaudeProtocol {
   /** Requests the CLI asked us, by request id. */
   readonly pending = new Map<string, Pending>()
-  /** Our requests to the CLI, by request id. */
   private readonly waiting = new Map<string, { resolve: (v: Json) => void; reject: (e: Error) => void }>()
   private counter = 0
   /** Per API message: how many text and thinking blocks streamed, and how many arrived whole. */
@@ -100,22 +94,21 @@ export class ClaudeProtocol {
   /** Stream index → item id, per message, for deltas. */
   private readonly streaming = new Map<string, string>()
   private currentMessage = ""
-  private tools = new Map<string, string>()
-  capabilities: Capabilities
+  private readonly tools = new Map<string, ToolKind>()
+  /** Tool calls a person declined, whose error result means just that. */
+  private readonly declined = new Set<string>()
   sessionId: string | undefined
-  mode: string | undefined
+  /** The CLI reports a resolved model id (`claude-haiku-5-5`); its own list has aliases (`haiku`). */
+  private readonly resolved = new Map<string, string>()
   private skills = new Set<string>()
-  /** The CLI reports a resolved model id (`claude-haiku-5-5`); the picker's ids are aliases (`haiku`). */
-  private resolved = new Map<string, string>()
-  private commands: HarnessCommand[] = []
+  private commands: Command[] = []
+  private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
 
   constructor(
-    private readonly out: Reporter,
+    private readonly sink: Sink,
     private readonly write: (line: string) => void,
-    base: Capabilities,
-  ) {
-    this.capabilities = { ...base }
-  }
+    private readonly opts: ClaudeOptions = {},
+  ) {}
 
   // ── requests to the CLI ──
 
@@ -146,38 +139,35 @@ export class ClaudeProtocol {
     this.waiting.clear()
   }
 
-  async initialize(): Promise<Json> {
-    const r = await this.request("initialize")
+  async initialize(timeoutMs = 60_000): Promise<Json> {
+    const r = await this.request("initialize", {}, timeoutMs)
     this.applyInit(r)
     return r
   }
 
-  /** The user message for a turn: the context first, then what was written, then images and files. */
-  userMessage(input: DriverInput, files: Array<{ name: string; contentType: string; base64: string }> = []) {
+  /** The user message for a prompt: the context first, then images and files, then what was written. */
+  userMessage(prompt: PromptPayload): string {
     const content: Json[] = []
-    for (const c of input.context ?? []) {
+    for (const c of prompt.context) {
       content.push({
         type: "text",
-        text: `<context uri="${c.uri}"${c.title ? ` title="${escapeAttr(c.title)}"` : ""}>\n${c.text}\n</context>`,
+        text: `<context uri="${escapeAttr(c.uri)}"${c.title ? ` title="${escapeAttr(c.title)}"` : ""}>\n${c.text}\n</context>`,
       })
     }
-    for (const f of files) {
-      if (f.contentType.startsWith("image/")) {
-        content.push({ type: "image", source: { type: "base64", media_type: f.contentType, data: f.base64 } })
-      } else if (f.contentType === "application/pdf") {
-        content.push({
-          type: "document",
-          source: { type: "base64", media_type: f.contentType, data: f.base64 },
-        })
-      } else {
+    for (const f of prompt.attachments) {
+      const data = base64(f.data)
+      if (f.contentType.startsWith("image/"))
+        content.push({ type: "image", source: { type: "base64", media_type: f.contentType, data } })
+      else if (f.contentType === "application/pdf")
+        content.push({ type: "document", source: { type: "base64", media_type: f.contentType, data } })
+      else
         content.push({
           type: "document",
           title: f.name,
-          source: { type: "text", media_type: "text/plain", data: decodeBase64(f.base64) },
+          source: { type: "text", media_type: "text/plain", data: new TextDecoder().decode(f.data) },
         })
-      }
     }
-    content.push({ type: "text", text: input.text })
+    content.push({ type: "text", text: prompt.text })
     return JSON.stringify({
       type: "user",
       message: { role: "user", content },
@@ -186,33 +176,38 @@ export class ClaudeProtocol {
     })
   }
 
-  /** The answer to a permission prompt or question. */
+  /** Answers a permission prompt, a question or a plan. False when no such request is open. */
   answer(requestId: string, answer: Answer): boolean {
     const p = this.pending.get(requestId)
     if (!p) return false
     this.pending.delete(requestId)
     let response: Json
     if (p.kind === "question") {
-      const answers: Record<string, string> = { ...(answer.answers ?? {}) }
-      const first = p.input.questions?.[0]?.question
-      if (!Object.keys(answers).length && answer.message && first) answers[first] = answer.message
-      response = { behavior: "allow", updatedInput: { ...p.input, answers } }
-    } else if (answer.action === "allow" || answer.action === "allowSession") {
-      response = { behavior: "allow", updatedInput: p.input }
-      if (answer.action === "allowSession" && p.suggestions?.length)
-        response.updatedPermissions = p.suggestions
-      if (p.kind === "plan") {
-        this.out.patch(`plan-${requestId}`, { status: "approved" })
-        this.mode = "default"
-        this.out.meta({ mode: "default" })
+      const answers: Record<string, string> = {}
+      const texts = p.questions ?? []
+      for (const a of answer.answers ?? []) {
+        const text = texts[Number(a.question.slice(1))]
+        if (text !== undefined) answers[text] = a.values.join(", ")
       }
+      if (!Object.keys(answers).length && answer.text && texts[0] !== undefined)
+        answers[texts[0]] = answer.text
+      response = { behavior: "allow", updatedInput: { ...p.input, answers } }
+    } else if (answer.choice === "allow" || answer.choice === "allowSession") {
+      response = { behavior: "allow", updatedInput: p.input }
+      if (answer.choice === "allowSession" && p.suggestions?.length)
+        response.updatedPermissions = p.suggestions
+      if (p.kind === "plan" && p.toolUse) this.sink.patch(p.toolUse, { status: "accepted" })
+      else if (p.toolUse && isStep(this.tools.get(p.toolUse)))
+        this.sink.patch(p.toolUse, { status: "running" })
     } else {
       response = {
         behavior: "deny",
-        message:
-          answer.message?.trim() || "The user denied this. Do not try it again; ask what to do instead.",
+        message: answer.text?.trim() || "The user denied this. Do not try it again; ask what to do instead.",
       }
-      if (p.kind === "plan") this.out.patch(`plan-${requestId}`, { status: "rejected" })
+      if (p.toolUse) {
+        if (p.kind === "plan") this.sink.patch(p.toolUse, { status: "rejected" })
+        else this.declined.add(p.toolUse)
+      }
     }
     this.write(
       JSON.stringify({
@@ -249,21 +244,21 @@ export class ClaudeProtocol {
         return
       }
       case "control_request":
-        return this.controlRequest(m.request_id, m.request ?? {})
+        return this.controlRequest(String(m.request_id), m.request ?? {})
       case "control_cancel_request": {
-        const id = m.request_id
-        if (this.pending.delete(id)) this.out.patch(id, { status: "cancelled" })
+        const id = String(m.request_id)
+        if (this.pending.delete(id)) this.sink.withdrawn(id)
         return
       }
       case "system":
         return this.system(m)
       case "stream_event":
-        if (m.parent_tool_use_id) return // a subagent's: shown as its Task step
+        if (m.parent_tool_use_id) return // a subagent's: shown as the steps of its Task call
         return this.streamEvent(m.event ?? {})
       case "assistant":
         return this.assistant(m)
       case "user":
-        return this.toolResults(m)
+        return this.user(m)
       case "result":
         return this.result(m)
     }
@@ -271,63 +266,61 @@ export class ClaudeProtocol {
 
   private applyInit(r: Json) {
     if (Array.isArray(r.models)) {
-      for (const x of r.models as Json[]) {
-        if (x.resolvedModel && !this.resolved.has(String(x.resolvedModel)) && x.value !== "default") {
+      for (const x of r.models as Json[])
+        if (x.resolvedModel && x.value !== "default")
           this.resolved.set(String(x.resolvedModel), String(x.value))
-        }
-      }
-      this.capabilities.models = r.models.map((x: Json) => ({
-        id: String(x.value),
-        label: String(x.displayName ?? x.value),
-        ...(x.description ? { description: String(x.description) } : {}),
-        ...(Array.isArray(x.supportedEffortLevels) ? { efforts: x.supportedEffortLevels.map(String) } : {}),
-      }))
+      this.opts.onOffer?.({
+        models: r.models.map((x: Json) => ({
+          id: String(x.value),
+          label: String(x.displayName ?? x.value),
+          ...(x.description ? { description: String(x.description) } : {}),
+          efforts: Array.isArray(x.supportedEffortLevels) ? x.supportedEffortLevels.map(String) : [],
+        })),
+      })
     }
     if (Array.isArray(r.commands)) {
       this.commands = r.commands.map((c: Json) => ({
         name: String(c.name),
         ...(c.description ? { description: String(c.description) } : {}),
         ...(c.argumentHint ? { argumentHint: String(c.argumentHint) } : {}),
+        kind: "command" as const,
       }))
-      this.splitCommands()
+      this.offerCommands()
     }
-    if (r.current_permission_mode) this.mode = sessionMode(String(r.current_permission_mode))
-    this.out.meta({ capabilities: this.capabilities, ...(this.mode ? { mode: this.mode } : {}) })
+    if (r.current_permission_mode) this.sink.settings({ mode: String(r.current_permission_mode) })
   }
 
-  private splitCommands() {
-    const all = this.commands
-    this.capabilities.skills = all.filter((c) => this.skills.has(c.name))
-    this.capabilities.commands = all.filter((c) => !this.skills.has(c.name))
+  private offerCommands() {
+    this.opts.onOffer?.({
+      commands: this.commands.map((c) => ({ ...c, kind: this.skills.has(c.name) ? "skill" : "command" })),
+    })
   }
 
   private system(m: Json) {
     if (m.subtype === "init") {
-      if (m.session_id) this.sessionId = String(m.session_id)
+      if (m.session_id && m.session_id !== this.sessionId) {
+        this.sessionId = String(m.session_id)
+        this.sink.native({ id: this.sessionId })
+      }
       if (Array.isArray(m.skills)) {
         this.skills = new Set(
           m.skills.map((s: unknown) => (typeof s === "string" ? s : String((s as Json)?.name))),
         )
-        if (this.commands.length) this.splitCommands()
-        else {
-          this.capabilities.skills = [...this.skills].map((name) => ({ name }))
-          this.capabilities.commands = (m.slash_commands ?? [])
-            .filter((c: string) => !this.skills.has(c))
-            .map((name: string) => ({ name }))
-        }
+        if (!this.commands.length)
+          this.commands = (m.slash_commands ?? []).map((name: string) => ({
+            name: String(name),
+            kind: "command",
+          }))
+        this.offerCommands()
       }
-      if (m.permissionMode) this.mode = sessionMode(String(m.permissionMode))
-      this.out.meta({
-        cliSession: this.sessionId,
+      this.sink.settings({
         ...(m.model ? { model: this.resolved.get(String(m.model)) ?? String(m.model) } : {}),
-        ...(this.mode ? { mode: this.mode } : {}),
-        capabilities: this.capabilities,
+        ...(m.permissionMode ? { mode: String(m.permissionMode) } : {}),
       })
     } else if (m.subtype === "compact_boundary") {
-      this.out.item({
-        id: m.uuid ?? `compact-${Date.now()}`,
-        kind: "notice",
-        text: "The conversation was compacted.",
+      this.sink.item(String(m.uuid ?? `compact-${++this.counter}`), {
+        variant: "compaction",
+        value: { auto: m.compact_metadata?.trigger !== "manual" },
       })
     }
   }
@@ -343,6 +336,7 @@ export class ClaudeProtocol {
     return c
   }
 
+  /** The item id of a text or thinking block: its message and its place among the message's blocks. */
   private blockId(msg: string, kind: "text" | "thinking", which: "streamed" | "whole") {
     const c = this.counts(msg)[which]
     c[kind] = (c[kind] ?? 0) + 1
@@ -352,7 +346,7 @@ export class ClaudeProtocol {
   private streamEvent(e: Json) {
     switch (e.type) {
       case "message_start":
-        this.currentMessage = String(e.message?.id ?? `m${Date.now()}`)
+        this.currentMessage = String(e.message?.id ?? `m${++this.counter}`)
         return
       case "content_block_start": {
         const b = e.content_block ?? {}
@@ -360,22 +354,22 @@ export class ClaudeProtocol {
         if (b.type === "text") {
           const id = this.blockId(msg, "text", "streamed")
           this.streaming.set(`${msg}#${e.index}`, id)
-          this.out.item({ id, kind: "assistant", text: b.text ?? "", streaming: true })
+          this.sink.item(
+            id,
+            { variant: "assistant", value: { text: String(b.text ?? "") } },
+            { streaming: true },
+          )
         } else if (b.type === "thinking") {
           const id = this.blockId(msg, "thinking", "streamed")
           this.streaming.set(`${msg}#${e.index}`, id)
-          this.out.item({ id, kind: "reasoning", text: b.thinking ?? "", streaming: true })
+          this.sink.item(
+            id,
+            { variant: "reasoning", value: { text: String(b.thinking ?? ""), summary: false } },
+            { streaming: true },
+          )
         } else if (b.type === "tool_use" && b.id) {
-          // Show the step as soon as it starts; its input comes with the whole block.
-          this.tools.set(String(b.id), String(b.name))
-          this.out.item({
-            id: String(b.id),
-            kind: "tool",
-            name: String(b.name),
-            input: {},
-            status: "running",
-            source: "harness",
-          })
+          // The step shows as soon as it starts; its input comes with the whole block.
+          this.toolUse(String(b.id), String(b.name), {}, undefined)
         }
         return
       }
@@ -383,107 +377,106 @@ export class ClaudeProtocol {
         const id = this.streaming.get(`${this.currentMessage}#${e.index}`)
         if (!id) return
         const d = e.delta ?? {}
-        if (d.type === "text_delta" && d.text) this.out.delta(id, String(d.text))
-        else if (d.type === "thinking_delta" && d.thinking) this.out.delta(id, String(d.thinking))
+        if (d.type === "text_delta" && d.text) this.sink.delta(id, "text", String(d.text))
+        else if (d.type === "thinking_delta" && d.thinking) this.sink.delta(id, "text", String(d.thinking))
         return
       }
     }
   }
 
   private assistant(m: Json) {
-    const msg = String(m.message?.id ?? m.uuid ?? `m${Date.now()}`)
-    const sub = m.parent_tool_use_id ? String(m.parent_tool_use_id) : null
+    const msg = String(m.message?.id ?? m.uuid ?? `m${++this.counter}`)
+    const parent = m.parent_tool_use_id ? String(m.parent_tool_use_id) : undefined
     for (const b of m.message?.content ?? []) {
-      if (sub) {
-        // A subagent's steps: only its tool calls, under the Task step.
-        if (b.type === "tool_use") {
-          this.tools.set(String(b.id), String(b.name))
-          this.out.item({
-            id: String(b.id),
-            kind: "tool",
-            name: String(b.name),
-            title: describe(b.name, b.input),
-            input: b.input ?? {},
-            status: "running",
-            source: "harness",
-            parent: sub,
-          })
-        }
+      if (parent) {
+        // A subagent's steps: only its tool calls, under its Task call.
+        if (b.type === "tool_use") this.toolUse(String(b.id), String(b.name), b.input ?? {}, parent)
         continue
       }
       if (b.type === "text") {
-        this.out.item({
-          id: this.blockId(msg, "text", "whole"),
-          kind: "assistant",
-          text: String(b.text ?? ""),
-          streaming: false,
+        this.sink.item(this.blockId(msg, "text", "whole"), {
+          variant: "assistant",
+          value: { text: String(b.text ?? "") },
         })
       } else if (b.type === "thinking") {
-        // Counted either way; a block without text (the transcript keeps only its signature) shows nothing.
+        // Counted either way; a block without text (a transcript keeps only its signature) shows nothing.
         const id = this.blockId(msg, "thinking", "whole")
         if (String(b.thinking ?? "").trim())
-          this.out.item({ id, kind: "reasoning", text: String(b.thinking), streaming: false })
+          this.sink.item(id, { variant: "reasoning", value: { text: String(b.thinking), summary: false } })
       } else if (b.type === "tool_use") {
-        this.tools.set(String(b.id), String(b.name))
-        this.out.item({
-          id: String(b.id),
-          kind: "tool",
-          name: String(b.name),
-          title: describe(b.name, b.input),
-          input: b.input ?? {},
-          status: "running",
-          source: "harness",
-        })
-        if (b.name === "TodoWrite" && Array.isArray(b.input?.todos)) {
-          this.out.item({
-            id: `todos-${b.id}`,
-            kind: "plan",
-            text: b.input.todos
-              .map(
-                (t: Json) => `- [${t.status === "completed" ? "x" : " "}] ${t.content ?? t.activeForm ?? ""}`,
-              )
-              .join("\n"),
-            todos: b.input.todos,
-          })
-        }
+        this.toolUse(String(b.id), String(b.name), b.input ?? {}, undefined)
       }
     }
-    const usage = m.message?.usage
-    if (usage && !sub) this.out.meta({ usage: usageOf(usage) })
   }
 
-  private toolResults(m: Json) {
+  private toolUse(id: string, name: string, input: Json, parent: string | undefined) {
+    const t = toolItem(name, input)
+    this.tools.set(id, t.kind)
+    if (t.body) this.sink.item(id, t.body, parent ? { parent } : {})
+  }
+
+  private user(m: Json) {
     const content = m.message?.content
-    if (!Array.isArray(content)) return
-    for (const b of content) {
-      if (b?.type !== "tool_result" || !b.tool_use_id) continue
+    const results = Array.isArray(content) ? content.filter((b: Json) => b?.type === "tool_result") : []
+    if (!results.length) {
+      // A message the CLI took, replayed: the turn's own prompt or one that steered it.
+      if (!m.parent_tool_use_id) this.opts.onReplay?.()
+      return
+    }
+    for (const b of results) {
+      const id = String(b.tool_use_id ?? "")
+      const kind = this.tools.get(id)
+      if (!kind || kind === "plan" || kind === "none") continue
       const text = resultText(b.content)
-      this.out.patch(String(b.tool_use_id), {
-        status: b.is_error ? "error" : "ok",
-        output: text.length > OUTPUT_MAX ? `${text.slice(0, OUTPUT_MAX)}\n…` : text,
-      })
+      const output = text.length > OUTPUT_MAX ? text.slice(0, OUTPUT_MAX) : text
+      const status = b.is_error ? (this.declined.delete(id) ? "declined" : "failed") : "completed"
+      switch (kind) {
+        case "command":
+        case "tool":
+          this.sink.patch(id, { status, output })
+          break
+        default:
+          this.sink.patch(id, { status })
+      }
     }
   }
 
   private result(m: Json) {
-    const usage = usageOf(m.usage ?? {})
-    if (typeof m.total_cost_usd === "number") usage.costUsd = m.total_cost_usd
-    const models = Object.values(m.modelUsage ?? {}) as Json[]
-    const window = models.find((x) => typeof x.contextWindow === "number")?.contextWindow
-    if (window) usage.contextWindow = window
-    this.out.meta({ usage })
-    const failed = m.is_error || (m.subtype && m.subtype !== "success")
-    const interrupted = m.terminal_reason === "interrupted" || m.subtype === "error_during_execution"
-    if (failed && !interrupted) {
-      this.out.turnEnd(
-        typeof m.result === "string" && m.result ? m.result : `The turn ended with ${m.subtype}`,
-      )
-    } else {
-      this.out.turnEnd()
+    const turn = usageOf(m.usage ?? {})
+    if (typeof m.total_cost_usd === "number") turn.costUsd = m.total_cost_usd
+    const window = (Object.values(m.modelUsage ?? {}) as Json[]).find(
+      (x) => typeof x.contextWindow === "number",
+    )
+    if (window) turn.contextWindow = window.contextWindow
+    this.usage = {
+      inputTokens: this.usage.inputTokens + turn.inputTokens,
+      outputTokens: this.usage.outputTokens + turn.outputTokens,
+      cacheReadTokens: this.usage.cacheReadTokens + turn.cacheReadTokens,
+      cacheWriteTokens: this.usage.cacheWriteTokens + turn.cacheWriteTokens,
+      ...(turn.costUsd !== undefined || this.usage.costUsd !== undefined
+        ? { costUsd: (this.usage.costUsd ?? 0) + (turn.costUsd ?? 0) }
+        : {}),
+      ...(turn.contextTokens !== undefined ? { contextTokens: turn.contextTokens } : {}),
+      ...(turn.contextWindow !== undefined ? { contextWindow: turn.contextWindow } : {}),
     }
+    this.sink.usage(this.usage)
     // Requests left open belong to the turn that ended.
-    for (const id of this.pending.keys()) this.out.patch(id, { status: "cancelled" })
+    for (const id of this.pending.keys()) this.sink.withdrawn(id)
     this.pending.clear()
+    const interrupted = m.terminal_reason === "interrupted"
+    const failed = !interrupted && (m.is_error || (m.subtype && m.subtype !== "success"))
+    const end: TurnEnd = interrupted
+      ? { status: "interrupted", stop: "cancelled", usage: turn }
+      : failed
+        ? {
+            status: "failed",
+            stop: String(m.subtype ?? "error"),
+            error: typeof m.result === "string" && m.result ? m.result : `The turn ended with ${m.subtype}`,
+            usage: turn,
+          }
+        : { status: "completed", stop: String(m.stop_reason ?? "end"), usage: turn }
+    if (this.opts.onTurnEnd) this.opts.onTurnEnd(end)
+    else this.sink.turnEnded(end)
   }
 
   private controlRequest(id: string, r: Json) {
@@ -498,64 +491,208 @@ export class ClaudeProtocol {
     }
     const tool = String(r.tool_name ?? "")
     const input: Json = r.input ?? {}
+    const toolUse = r.tool_use_id ? String(r.tool_use_id) : undefined
     if (tool === "AskUserQuestion") {
-      this.pending.set(id, { kind: "question", tool, input })
-      this.out.item({
-        id,
+      const qs = (input.questions ?? []) as Json[]
+      this.pending.set(id, {
         kind: "question",
-        questions: (input.questions ?? []).map((q: Json) => ({
-          question: String(q.question ?? ""),
-          ...(q.header ? { header: String(q.header) } : {}),
-          options: (q.options ?? []).map((o: Json) => ({
-            label: String(o.label ?? ""),
-            ...(o.description ? { description: String(o.description) } : {}),
+        tool,
+        input,
+        toolUse,
+        questions: qs.map((q) => String(q.question ?? "")),
+      })
+      this.sink.request(id, {
+        variant: "question",
+        value: {
+          questions: qs.map((q, i) => ({
+            id: `q${i}`,
+            text: String(q.question ?? ""),
+            ...(q.header ? { header: String(q.header) } : {}),
+            options: (q.options ?? []).map((o: Json) => ({
+              label: String(o.label ?? ""),
+              ...(o.description ? { description: String(o.description) } : {}),
+            })),
+            multiple: !!q.multiSelect,
+            free: true,
           })),
-          multiSelect: !!q.multiSelect,
-        })),
-        status: "pending",
-        toolUseId: r.tool_use_id,
+        },
       })
       return
     }
     if (tool === "ExitPlanMode") {
-      this.pending.set(id, { kind: "plan", tool, input })
-      this.out.item({ id: `plan-${id}`, kind: "plan", text: String(input.plan ?? ""), status: "proposed" })
-      this.out.item({
+      this.pending.set(id, { kind: "plan", tool, input, toolUse })
+      if (toolUse) this.sink.item(toolUse, planOf(String(input.plan ?? ""), "proposed"))
+      this.sink.request(
         id,
-        kind: "approval",
-        tool,
-        summary: "Leave plan mode and start on the plan",
-        status: "pending",
-        allowLabel: "Start",
-        denyLabel: "Keep planning",
-        toolUseId: r.tool_use_id,
-      })
+        {
+          variant: "approval",
+          value: {
+            title: "Leave plan mode and start on the plan",
+            subject: { kind: "plan", paths: [] },
+            choices: [
+              { id: "allow", label: "Start", intent: "allow", scope: "once" },
+              { id: "deny", label: "Keep planning", intent: "other", scope: "once" },
+            ],
+          },
+        },
+        toolUse ? { item: toolUse } : {},
+      )
       return
     }
-    this.pending.set(id, { kind: "approval", tool, input, suggestions: r.permission_suggestions })
-    this.out.item({
-      id,
-      kind: "approval",
-      tool,
-      summary: summarize(tool, r.description),
-      items: affected(tool, input, r.blocked_path),
-      input,
-      status: "pending",
-      toolUseId: r.tool_use_id,
-      canAllowSession: Array.isArray(r.permission_suggestions) && r.permission_suggestions.length > 0,
-    })
+    const suggestions = Array.isArray(r.permission_suggestions) ? r.permission_suggestions : []
+    this.pending.set(id, { kind: "approval", tool, input, toolUse, suggestions })
+    if (toolUse && isStep(this.tools.get(toolUse))) this.sink.patch(toolUse, { status: "pending" })
+    const choices: AnswerChoice[] = [{ id: "allow", label: "Allow", intent: "allow", scope: "once" }]
+    if (suggestions.length)
+      choices.push({ id: "allowSession", label: "Allow for this session", intent: "allow", scope: "session" })
+    choices.push({ id: "deny", label: "Deny", intent: "deny", scope: "once" })
+    const body: RequestBody = {
+      variant: "approval",
+      value: {
+        title: summarize(tool),
+        ...(r.description || r.decision_reason
+          ? { detail: String(r.description ?? r.decision_reason) }
+          : input.description
+            ? { detail: String(input.description) }
+            : {}),
+        subject: subjectOf(tool, input, r.blocked_path),
+        choices,
+      },
+    }
+    this.sink.request(id, body, toolUse ? { item: toolUse } : {})
   }
+}
+
+/** The item a tool call shows as, by the tool. */
+export function toolItem(name: string, input: Json): { kind: ToolKind; body?: ItemBody } {
+  const path = String(input.file_path ?? input.path ?? input.notebook_path ?? "")
+  switch (name) {
+    case "Bash":
+      return {
+        kind: "command",
+        body: { variant: "command", value: { command: String(input.command ?? ""), status: "running" } },
+      }
+    case "Write":
+      return {
+        kind: "fileChange",
+        body: {
+          variant: "fileChange",
+          value: {
+            changes: [{ path, op: "modify", diff: unifiedDiff(path, "", String(input.content ?? "")) }],
+            status: "running",
+          },
+        },
+      }
+    case "Edit":
+    case "MultiEdit":
+    case "NotebookEdit": {
+      const edits: Json[] = Array.isArray(input.edits) ? input.edits : [input]
+      const diff = edits
+        .map((e) => unifiedDiff(path, String(e.old_string ?? ""), String(e.new_string ?? e.new_source ?? "")))
+        .join("")
+      const change: FileEdit = { path, op: "modify", ...(diff ? { diff } : {}) }
+      return {
+        kind: "fileChange",
+        body: { variant: "fileChange", value: { changes: [change], status: "running" } },
+      }
+    }
+    case "WebFetch":
+      return {
+        kind: "web",
+        body: { variant: "web", value: { url: String(input.url ?? ""), status: "running" } },
+      }
+    case "WebSearch":
+      return {
+        kind: "web",
+        body: { variant: "web", value: { query: String(input.query ?? ""), status: "running" } },
+      }
+    case "Task":
+    case "Agent":
+      return {
+        kind: "subagent",
+        body: {
+          variant: "subagent",
+          value: { title: String(input.description ?? input.prompt ?? ""), status: "running" },
+        },
+      }
+    case "TodoWrite":
+      return {
+        kind: "plan",
+        body: {
+          variant: "plan",
+          value: {
+            steps: (Array.isArray(input.todos) ? input.todos : []).map((t: Json) => ({
+              text: String(t.content ?? t.activeForm ?? ""),
+              status:
+                t.status === "completed"
+                  ? "completed"
+                  : t.status === "in_progress"
+                    ? "inProgress"
+                    : "pending",
+            })),
+            status: "draft",
+          },
+        },
+      }
+    case "ExitPlanMode":
+      return { kind: "plan", body: planOf(String(input.plan ?? ""), "proposed") }
+    case "AskUserQuestion":
+      // The question is a request; the call itself shows nothing.
+      return { kind: "none" }
+  }
+  const mcp = name.startsWith("mcp__") ? name.split("__") : undefined
+  return {
+    kind: "tool",
+    body: {
+      variant: "tool",
+      value: {
+        name: mcp ? mcp.slice(2).join("__") || name : name,
+        title: describe(name, input),
+        input: JSON.stringify(input),
+        status: "running",
+        ...(mcp?.[1] ? { server: mcp[1] } : {}),
+      },
+    },
+  }
+}
+
+/** A tool call shown as a step, whose status is a StepStatus. */
+const isStep = (k: ToolKind | undefined) => !!k && k !== "plan" && k !== "none"
+
+function planOf(text: string, status: "proposed" | "draft"): ItemBody {
+  return { variant: "plan", value: { steps: [], text, status } }
+}
+
+/** A unified diff of one replacement, with the lines both sides share left out. */
+export function unifiedDiff(path: string, before: string, after: string): string {
+  if (before === after) return ""
+  const a = before ? before.split("\n") : []
+  const b = after ? after.split("\n") : []
+  let start = 0
+  while (start < a.length && start < b.length && a[start] === b[start]) start++
+  let end = 0
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end])
+    end++
+  const removed = a.slice(start, a.length - end)
+  const added = b.slice(start, b.length - end)
+  return [
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    `@@ -${start + 1},${removed.length} +${start + 1},${added.length} @@`,
+    ...removed.map((l) => `-${l}`),
+    ...added.map((l) => `+${l}`),
+    "",
+  ].join("\n")
 }
 
 function escapeAttr(s: string) {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
 }
 
-function decodeBase64(b64: string): string {
-  const bin = atob(b64)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return new TextDecoder().decode(bytes)
+function base64(data: Uint8Array): string {
+  let bin = ""
+  for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000))
+  return btoa(bin)
 }
 
 function usageOf(u: Json): Usage {
@@ -573,12 +710,11 @@ function usageOf(u: Json): Usage {
 
 function resultText(c: unknown): string {
   if (typeof c === "string") return c
-  if (Array.isArray(c)) {
+  if (Array.isArray(c))
     return c
       .map((x: Json) => (x?.type === "text" ? String(x.text ?? "") : x?.type === "image" ? "[image]" : ""))
       .filter(Boolean)
       .join("\n")
-  }
   return c == null ? "" : JSON.stringify(c)
 }
 
@@ -613,10 +749,10 @@ export function describe(tool: string, input: Json = {}): string {
   }
 }
 
-function summarize(tool: string, description?: string): string {
+function summarize(tool: string): string {
   switch (tool) {
     case "Bash":
-      return description ? `Run a command: ${description}` : "Run a command"
+      return "Run a command"
     case "Write":
       return "Create or overwrite a file"
     case "Edit":
@@ -626,21 +762,36 @@ function summarize(tool: string, description?: string): string {
       return "Edit a notebook"
     case "WebFetch":
       return "Fetch a web page"
+    case "WebSearch":
+      return "Search the web"
     default:
       if (tool.startsWith("mcp__")) {
         const [, server, name] = tool.split("__")
         return `Use ${name ?? tool} from ${server}`
       }
-      return description ? `${tool}: ${description}` : `Use ${tool}`
+      return `Use ${tool}`
   }
 }
 
-function affected(tool: string, input: Json, blocked?: string): string[] {
-  const out: string[] = []
-  if (tool === "Bash" && input.command) out.push(String(input.command))
+function subjectOf(tool: string, input: Json, blocked?: string): Subject {
   const path = input.file_path ?? input.path ?? input.notebook_path
-  if (path) out.push(String(path))
-  if (tool === "WebFetch" && input.url) out.push(String(input.url))
-  if (!out.length && blocked) out.push(String(blocked))
-  return out
+  const paths = path ? [String(path)] : blocked ? [String(blocked)] : []
+  switch (tool) {
+    case "Bash":
+      return { kind: "command", tool, command: String(input.command ?? ""), paths }
+    case "Write":
+    case "Edit":
+    case "MultiEdit":
+    case "NotebookEdit":
+      return { kind: "files", tool, paths }
+    case "WebFetch": {
+      let host: string | undefined
+      try {
+        host = new URL(String(input.url)).host
+      } catch {}
+      return { kind: "network", tool, paths, ...(host ? { host } : {}) }
+    }
+    default:
+      return { kind: "tool", tool, paths }
+  }
 }

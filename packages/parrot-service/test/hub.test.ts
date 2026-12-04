@@ -83,10 +83,13 @@ describe.skipIf(!SPARROW)("on the reference hub", () => {
     await run([...admin, "commit", doc])
 
     procs.push(
-      Bun.spawn([process.execPath, CLI, "serve", "--hub", url, "--node", NODE, "--memory", "--fake"], {
-        env: { ...process.env, PARROT_HUB_CREDENTIAL: LINK },
-        stderr: "inherit",
-      }),
+      Bun.spawn(
+        [process.execPath, CLI, "serve", "--hub", url, "--node", NODE, "--memory", "--provider", "fake"],
+        {
+          env: { ...process.env, PARROT_HUB_CREDENTIAL: LINK },
+          stderr: "inherit",
+        },
+      ),
     )
   })
 
