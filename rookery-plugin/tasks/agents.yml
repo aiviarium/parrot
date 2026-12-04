@@ -1,0 +1,236 @@
+---
+# Install, update to the latest official release, or uninstall each chosen coding agent CLI as the agent
+# account, linked into /usr/local/bin so both rookeryd's sessions and Parrot's service see them.
+- name: Read the agent's account
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ rookery_user }}"
+- name: Set agent paths and proxy environment
+  ansible.builtin.set_fact:
+    rookery_agents_home: "{{ ansible_facts.getent_passwd[rookery_user][4] }}"
+    rookery_agents_local_bin: "{{ ansible_facts.getent_passwd[rookery_user][4] }}/.local/bin"
+    rookery_agents_npm_dir: "{{ ansible_facts.getent_passwd[rookery_user][4] }}/.local/share/parrot/agents"
+    rookery_agents_proxy: "{{ dict(['https_proxy', 'http_proxy', 'no_proxy', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] | zip(query('ansible.builtin.env', 'https_proxy', 'http_proxy', 'no_proxy', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'))) | dict2items | rejectattr('value', 'equalto', '') | items2dict }}"
+- name: Ensure the agent's local bin folder exists
+  ansible.builtin.file:
+    path: "{{ rookery_agents_local_bin }}"
+    state: directory
+    owner: "{{ rookery_user }}"
+    group: "{{ rookery_user }}"
+    mode: "0755"
+- name: Ensure the agent's CLI cache folder exists
+  ansible.builtin.file:
+    path: /var/cache/parrot-agents
+    state: directory
+    mode: "0755"
+- name: Ensure Parrot's Bun runtime is installed for npm-distributed CLIs
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/bun.yml"
+  when: (rookery_parrot_pi | default(false) | bool) or (rookery_parrot_gemini | default(false) | bool)
+
+# ---- Claude Code ----
+- name: Install or update Claude Code
+  when: rookery_parrot_claude | default(true) | bool
+  block:
+    - name: Read installed Claude Code version
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/claude", --version]
+      environment:
+        HOME: "{{ rookery_agents_home }}"
+      register: rookery_agents_claude_before
+      changed_when: false
+      failed_when: false
+    - name: Fetch latest Claude Code release version
+      ansible.builtin.uri:
+        url: https://downloads.claude.ai/claude-code-releases/latest
+        return_content: true
+      register: rookery_agents_claude_latest
+    - name: Run Claude Code official installer as the agent
+      when: rookery_agents_claude_before.rc != 0 or (rookery_agents_claude_latest.content | trim) not in (rookery_agents_claude_before.stdout | default(''))
+      block:
+        - name: Download Claude Code installer
+          ansible.builtin.get_url:
+            url: https://claude.ai/install.sh
+            dest: /var/cache/parrot-agents/claude-install.sh
+            force: true
+            mode: "0644"
+        - name: Install Claude Code as the agent
+          ansible.builtin.command:
+            argv: [runuser, -u, "{{ rookery_user }}", --, /bin/bash, /var/cache/parrot-agents/claude-install.sh]
+          environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home, 'PATH': rookery_agents_local_bin ~ ':/usr/local/bin:/usr/bin:/bin'}) }}"
+          changed_when: true
+    - name: Link Claude Code onto the system PATH
+      ansible.builtin.file:
+        src: "{{ rookery_agents_local_bin }}/claude"
+        dest: /usr/local/bin/claude
+        state: link
+        force: true
+
+- name: Uninstall Claude Code
+  when: not (rookery_parrot_claude | default(true) | bool)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/bin/claude
+    - "{{ rookery_agents_local_bin }}/claude"
+    - "{{ rookery_agents_home }}/.local/share/claude"
+
+# ---- Codex ----
+- name: Install or update Codex
+  when: rookery_parrot_codex | default(true) | bool
+  block:
+    - name: Read installed Codex version
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/codex", --version]
+      environment:
+        HOME: "{{ rookery_agents_home }}"
+      register: rookery_agents_codex_before
+      changed_when: false
+      failed_when: false
+    - name: Download Codex official installer
+      ansible.builtin.get_url:
+        url: https://chatgpt.com/codex/install.sh
+        dest: /var/cache/parrot-agents/codex-install.sh
+        force: true
+        mode: "0644"
+    - name: Install or update Codex as the agent
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, /bin/sh, /var/cache/parrot-agents/codex-install.sh]
+      environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home, 'CODEX_NON_INTERACTIVE': '1', 'CODEX_INSTALL_DIR': rookery_agents_local_bin, 'PATH': rookery_agents_local_bin ~ ':/usr/local/bin:/usr/bin:/bin'}) }}"
+      changed_when: false
+    - name: Read Codex version after installer
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/codex", --version]
+      environment:
+        HOME: "{{ rookery_agents_home }}"
+      register: rookery_agents_codex_after
+      changed_when: rookery_agents_codex_before.rc != 0 or rookery_agents_codex_before.stdout != rookery_agents_codex_after.stdout
+    - name: Link Codex onto the system PATH
+      ansible.builtin.file:
+        src: "{{ rookery_agents_local_bin }}/codex"
+        dest: /usr/local/bin/codex
+        state: link
+        force: true
+
+- name: Uninstall Codex
+  when: not (rookery_parrot_codex | default(true) | bool)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/bin/codex
+    - "{{ rookery_agents_local_bin }}/codex"
+    - "{{ rookery_agents_local_bin }}/codex-code-mode-host"
+    - "{{ rookery_agents_home }}/.codex/packages/standalone"
+
+# ---- opencode ----
+- name: Install or update opencode
+  when: rookery_parrot_opencode | default(false) | bool
+  block:
+    - name: Read installed opencode version
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_home }}/.opencode/bin/opencode", --version]
+      environment:
+        HOME: "{{ rookery_agents_home }}"
+      register: rookery_agents_opencode_before
+      changed_when: false
+      failed_when: false
+    - name: Fetch latest opencode release metadata
+      ansible.builtin.uri:
+        url: https://opencode.ai/update/api/latest/cli/npm
+        return_content: true
+      register: rookery_agents_opencode_latest
+    - name: Check CPU AVX2 support for opencode x64 build
+      ansible.builtin.command: grep -qwi avx2 /proc/cpuinfo
+      register: rookery_agents_avx2
+      changed_when: false
+      failed_when: false
+      when: ansible_facts.architecture != 'aarch64'
+    - name: Choose opencode target package
+      ansible.builtin.set_fact:
+        rookery_agents_opencode_version: "{{ rookery_agents_opencode_latest.json.version }}"
+        rookery_agents_opencode_scope: "{{ rookery_agents_opencode_latest.json.metadata.package | regex_replace('/cli$', '') }}"
+        rookery_agents_opencode_target: "{{ 'linux-arm64' if ansible_facts.architecture == 'aarch64' else ('linux-x64' if (rookery_agents_avx2.rc | default(1)) == 0 else 'linux-x64-baseline') }}"
+    - name: Install or update opencode from verified npm release tarball
+      when: rookery_agents_opencode_before.rc != 0 or rookery_agents_opencode_version not in (rookery_agents_opencode_before.stdout | default(''))
+      block:
+        - name: Fetch opencode package checksum metadata
+          ansible.builtin.uri:
+            url: "https://registry.npmjs.org/{{ rookery_agents_opencode_scope | replace('@', '%40') }}%2Fcli-{{ rookery_agents_opencode_target }}/{{ rookery_agents_opencode_version }}"
+            return_content: true
+          register: rookery_agents_opencode_npm
+        - name: Download opencode tarball and verify checksum
+          ansible.builtin.get_url:
+            url: "{{ rookery_agents_opencode_npm.json.dist.tarball }}"
+            dest: "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
+            checksum: "sha1:{{ rookery_agents_opencode_npm.json.dist.shasum }}"
+            mode: "0644"
+        - name: Verify opencode SHA-512 integrity digest
+          ansible.builtin.command:
+            argv:
+              - /bin/bash
+              - -c
+              - 'set -euo pipefail; actual="sha512-$(openssl dgst -sha512 -binary "$1" | base64 -w0)"; [ "$actual" = "$2" ]'
+              - _
+              - "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
+              - "{{ rookery_agents_opencode_npm.json.dist.integrity }}"
+          when: rookery_agents_opencode_npm.json.dist.integrity is defined and rookery_agents_opencode_npm.json.dist.integrity is match('^sha512-')
+          changed_when: false
+        - name: Ensure opencode bin directory exists
+          ansible.builtin.file:
+            path: "{{ rookery_agents_home }}/.opencode/bin"
+            state: directory
+            owner: "{{ rookery_user }}"
+            group: "{{ rookery_user }}"
+            mode: "0755"
+        - name: Extract opencode binary as the agent
+          ansible.builtin.command:
+            argv:
+              - runuser
+              - -u
+              - "{{ rookery_user }}"
+              - --
+              - tar
+              - -xzf
+              - "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
+              - --strip-components=2
+              - -C
+              - "{{ rookery_agents_home }}/.opencode/bin"
+              - package/bin/opencode
+          changed_when: true
+        - name: Make opencode binary executable
+          ansible.builtin.file:
+            path: "{{ rookery_agents_home }}/.opencode/bin/opencode"
+            owner: "{{ rookery_user }}"
+            group: "{{ rookery_user }}"
+            mode: "0755"
+    - name: Link opencode onto the system PATH
+      ansible.builtin.file:
+        src: "{{ rookery_agents_home }}/.opencode/bin/opencode"
+        dest: /usr/local/bin/opencode
+        state: link
+        force: true
+
+- name: Uninstall opencode
+  when: not (rookery_parrot_opencode | default(false) | bool)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/local/bin/opencode
+    - "{{ rookery_agents_home }}/.opencode/bin/opencode"
+    - "{{ rookery_agents_home }}/.opencode/bin/opencode2"
+
+# ---- Pi and Gemini CLI (npm packages installed via Parrot's Bun with --ignore-scripts as the agent) ----
+- name: Manage npm-distributed agent CLIs
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/npm-cli.yml"
+  loop:
+    - id: pi
+      package: "@earendil-works/pi-coding-agent"
+      enabled: "{{ rookery_parrot_pi | default(false) }}"
+    - id: gemini
+      package: "@google/gemini-cli"
+      enabled: "{{ rookery_parrot_gemini | default(false) }}"
+  loop_control:
+    loop_var: rookery_agents_cli
+    label: "{{ rookery_agents_cli.id }}"

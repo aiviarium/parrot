@@ -23,18 +23,20 @@ Clients don't depend on the facet's name. The facet hash leaves the name out, an
 
 ## The plugin
 
-The plugin has one feature, `parrot/service`. Adding it to a host's profile and applying the profile installs Bun and Parrot, and starts the service.
+The plugin has two independent features: `parrot/service` runs the Parrot service, and `parrot/agents` installs and updates the coding agent CLIs. A host's profile can list either one on its own or both together.
 
 ```bash
 rookery plugin source add git https://github.com/aiviarium/parrot --ref main
 rookery plugin install SOURCE parrot
-rookery profile set dev-1 --keep --feature parrot/service
+rookery profile set dev-1 --keep --feature parrot/service --feature parrot/agents
 rookery apply dev-1
 ```
 
 Rookery finds the plugin because its `plugin.json` is one level below the repository's root. Pin the source to a commit, and accept a newer one when you have read it.
 
-An apply does this on the host, as root:
+### The service (`parrot/service`)
+
+Applying `parrot/service` does this on the host, as root:
 
 | Step | Does |
 | --- | --- |
@@ -55,6 +57,29 @@ The plugin's folder also holds `parrot.agents.cbor`, the interface document, whi
 A profile sets a value as `parrot/service:ref=COMMIT`.
 
 Clients find a host's service by the `implements` hash among the host's facets. A host without the feature has none.
+
+### Agent CLIs (`parrot/agents`)
+
+Applying `parrot/agents` installs the chosen coding agent CLIs as the agent account, so both the service and rookeryd's terminal sessions find them on `PATH`. It works without `parrot/service` and without a host Node.js toolchain.
+
+| Config | CLI | Binary | Default | Channel |
+| --- | --- | --- | --- | --- |
+| `claude` | Claude Code | `claude` | `true` | Anthropic's official installer |
+| `codex` | Codex | `codex` | `true` | OpenAI's official installer |
+| `opencode` | opencode | `opencode` | `false` | OpenCode v2 tarball on npm |
+| `pi` | Pi | `pi` | `false` | `@earendil-works/pi-coding-agent` on npm, with Bun |
+| `gemini` | Gemini CLI | `gemini` | `false` | `@google/gemini-cli` on npm, with Bun |
+
+Each CLI installs into the agent account's home (`~/.local/bin`, `~/.opencode/bin` or `~/.local/share/parrot/agents` using Parrot's Bun at `/usr/local/lib/parrot/bun`, with `--ignore-scripts`) and links into `/usr/local/bin`. A profile enables or disables individual CLIs as `parrot/agents:opencode=true` or `parrot/agents:codex=false`.
+
+The CLIs track their latest releases rather than a pinned version:
+
+- On each apply, every enabled CLI installs at its vendor's latest release or updates to it, verifying the checksums the vendor publishes. Disabling a CLI uninstalls it on the next apply.
+- Between applies, each CLI's built-in updater stays enabled.
+
+The feature also brings terminal profiles for `opencode`, `pi` and `gemini` in `/etc/rookery/tui.d`, beside Rookery's built-in profiles for Claude Code and Codex.
+
+Install puts the binaries in place without credentials. Sign each CLI in as the agent account after the apply, before starting sessions with it.
 
 ## Agents in terminals
 

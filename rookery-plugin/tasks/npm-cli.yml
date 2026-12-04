@@ -1,0 +1,67 @@
+---
+# Install, update to the latest npm release, or uninstall one npm-distributed agent CLI via Parrot's Bun.
+- name: "Install or update {{ rookery_agents_cli.id }}"
+  when: rookery_agents_cli.enabled | bool
+  block:
+    - name: "Ensure {{ rookery_agents_cli.id }} install folder exists"
+      ansible.builtin.file:
+        path: "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}"
+        state: directory
+        owner: "{{ rookery_user }}"
+        group: "{{ rookery_user }}"
+        mode: "0755"
+    - name: "Read installed {{ rookery_agents_cli.id }} version"
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}", --version]
+      environment:
+        HOME: "{{ rookery_agents_home }}"
+      register: rookery_agents_npm_before
+      changed_when: false
+      failed_when: false
+    - name: "Fetch latest {{ rookery_agents_cli.id }} version from npm"
+      ansible.builtin.uri:
+        url: "https://registry.npmjs.org/{{ rookery_agents_cli.package | replace('@', '%40') | replace('/', '%2F') }}/latest"
+        return_content: true
+      register: rookery_agents_npm_latest
+    - name: "Install or update {{ rookery_agents_cli.id }} with Bun as the agent"
+      ansible.builtin.command:
+        argv:
+          - runuser
+          - -u
+          - "{{ rookery_user }}"
+          - --
+          - /usr/local/lib/parrot/bun
+          - install
+          - -g
+          - --ignore-scripts
+          - "{{ rookery_agents_cli.package }}@latest"
+      environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home, 'BUN_INSTALL': rookery_agents_npm_dir ~ '/' ~ rookery_agents_cli.id}) }}"
+      when: rookery_agents_npm_before.rc != 0 or (rookery_agents_npm_latest.json.version | trim) not in (rookery_agents_npm_before.stdout | default(''))
+      changed_when: true
+    - name: "Install {{ rookery_agents_cli.id }} wrapper for the agent"
+      ansible.builtin.copy:
+        dest: "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}"
+        owner: "{{ rookery_user }}"
+        group: "{{ rookery_user }}"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          exec /usr/local/lib/parrot/bun "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}/bin/{{ rookery_agents_cli.id }}" "$@"
+    - name: "Link {{ rookery_agents_cli.id }} onto the system PATH"
+      ansible.builtin.file:
+        src: "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}"
+        dest: "/usr/local/bin/{{ rookery_agents_cli.id }}"
+        state: link
+        force: true
+
+- name: "Uninstall {{ rookery_agents_cli.id }}"
+  when: not (rookery_agents_cli.enabled | bool)
+  ansible.builtin.file:
+    path: "{{ path_item }}"
+    state: absent
+  loop:
+    - "/usr/local/bin/{{ rookery_agents_cli.id }}"
+    - "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}"
+    - "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}"
+  loop_control:
+    loop_var: path_item

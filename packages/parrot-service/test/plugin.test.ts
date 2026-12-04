@@ -1,60 +1,125 @@
-// The Rookery plugin in rookery-plugin/: what its definition promises is what the service does.
+// The Rookery plugin in rookery-plugin/: what its definition promises is what the service and tasks do.
 import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import plugin from "../../../rookery-plugin/plugin"
 import { rookeryConfig } from "../src/rookery-config"
 
 const dir = join(import.meta.dir, "../../../rookery-plugin")
-const read = (f: string) => readFileSync(join(dir, f))
+const read = (f: string) => readFileSync(join(dir, f), "utf8")
+
+function configFieldsOf(featureId: string): Record<string, { kind: string; ann?: Record<string, unknown> }> {
+  const f = plugin.features?.find((x) => x.id === featureId)
+  if (f?.config?.desc.kind !== "struct") return {}
+  return f.config.desc.fields as Record<string, { kind: string; ann?: Record<string, unknown> }>
+}
 
 describe("the Rookery plugin", () => {
-  const feature = plugin.features?.find((f) => f.id === "service")
+  const service = plugin.features?.find((f) => f.id === "service")
+  const agents = plugin.features?.find((f) => f.id === "agents")
 
   test("runs the service on the host's pipe and publishes its facet", () => {
-    expect(feature?.service?.facets).toEqual(["parrot"])
+    expect(service?.service?.facets).toEqual(["parrot"])
     // The service's own default for --stdio is the name the plugin publishes.
     expect(readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf8")).toContain(`values.facet ?? "parrot"`)
   })
 
   test("brings the interface document the service claims", () => {
     expect(plugin.interfaces).toEqual(["interfaces/parrot.agents.cbor"])
-    expect(Buffer.from(agentsDocument()).equals(read("interfaces/parrot.agents.cbor"))).toBe(true)
+    expect(
+      Buffer.from(agentsDocument()).equals(readFileSync(join(dir, "interfaces/parrot.agents.cbor"))),
+    ).toBe(true)
     expect(agentsInterface.name).toBe("parrot.agents")
   })
 
-  test("its manifest names the definition and the permission features need", () => {
-    const manifest = JSON.parse(read("plugin.json").toString())
+  test("its manifest names the definition, minor version, and the permission features need", () => {
+    const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
+      version: "0.4.0",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
   })
 
   test("pins a commit by default, and installs packages without running their scripts as root", () => {
-    expect(readFileSync(join(dir, "plugin.ts"), "utf8")).toMatch(/const PARROT_REF = "[0-9a-f]{40}"/)
-    expect(readFileSync(join(dir, "plugin.ts"), "utf8")).toContain("default: PARROT_REF")
-    const tasks = read("tasks/service.yml").toString()
+    expect(read("plugin.ts")).toMatch(/const PARROT_REF = "[0-9a-f]{40}"/)
+    expect(read("plugin.ts")).toContain("default: PARROT_REF")
+    const tasks = read("tasks/service.yml")
     expect(tasks).toMatch(/bun install --frozen-lockfile --ignore-scripts/)
     expect(tasks).toContain("runuser")
+    expect(read("tasks/bun.yml")).toContain("sha256:")
   })
 
-  test("reads the feature's config in the service, with a field for each one the feature declares", () => {
-    const declared = [
-      ...read("plugin.ts")
-        .toString()
-        .matchAll(/^ {8}(\w+): ui\(/gm),
-    ].map((m) => m[1])
+  test("reads the service feature's config in the service, with a field for each one the feature declares", () => {
+    const declared = Object.keys(configFieldsOf("service"))
     expect(declared).toEqual(["ref", "terminals", "fake"])
     // ref is for the install; the service reads the others.
     const source = readFileSync(join(import.meta.dir, "../src/rookery-config.ts"), "utf8")
     for (const field of declared.filter((f) => f !== "ref")) expect(source).toContain(field)
-    expect(feature?.service?.command.slice(-2)).toEqual(["serve", "--stdio"])
+    expect(service?.service?.command.slice(-2)).toEqual(["serve", "--stdio"])
     const config = rookeryConfig({
       ROOKERY_CONFIG: JSON.stringify({ ref: "x", terminals: ["a=b"], fake: true }),
     })
     expect(config).toEqual({ terminals: ["a=b"], fake: true })
+  })
+
+  test("declares the agents feature independently of service, with labelled boolean switches and no version pin", () => {
+    expect(agents).toBeDefined()
+    expect(agents?.service).toBeUndefined()
+    expect(agents?.requires ?? []).toEqual([])
+    expect(agents?.hostTypes).toEqual(["workstation", "nest"])
+    expect(agents?.tasks).toBe("tasks/agents.yml")
+    expect(agents?.guide).toBe("guide.md")
+
+    const fields = configFieldsOf("agents")
+    expect(Object.keys(fields)).toEqual(["claude", "codex", "opencode", "pi", "gemini"])
+    for (const [name, desc] of Object.entries(fields)) {
+      expect(desc.kind, name).toBe("bool")
+      expect(typeof desc.ann?.["rookery.ui.label"]).toBe("string")
+      expect(typeof desc.ann?.["rookery.ui.help"]).toBe("string")
+      expect(typeof desc.ann?.["rookery.ui.default"]).toBe("boolean")
+    }
+    expect(fields.claude?.ann?.["rookery.ui.default"]).toBe(true)
+    expect(fields.codex?.ann?.["rookery.ui.default"]).toBe(true)
+    expect(fields).not.toHaveProperty("version")
+    expect(fields).not.toHaveProperty("ref")
+  })
+
+  test("tasks/agents.yml converges every declared CLI as the agent account without disabling auto-update", () => {
+    const agentsTasks = read("tasks/agents.yml")
+    const npmTasks = read("tasks/npm-cli.yml")
+    const combined = `${agentsTasks}\n${npmTasks}`
+
+    for (const field of Object.keys(configFieldsOf("agents"))) {
+      expect(agentsTasks).toContain(`rookery_parrot_${field}`)
+    }
+    for (const cli of ["claude", "codex", "opencode"]) {
+      expect(agentsTasks).toContain(`/usr/local/bin/${cli}`)
+    }
+    for (const cli of ["pi", "gemini"]) {
+      expect(agentsTasks).toContain(`id: ${cli}`)
+    }
+    expect(npmTasks).toContain("/usr/local/bin/{{ rookery_agents_cli.id }}")
+    expect(combined).toContain("runuser")
+    expect(combined).toContain("--ignore-scripts")
+    expect(combined).toContain("state: absent")
+    expect(agentsTasks).toContain("sha1:")
+    expect(agentsTasks).toContain("sha512-")
+    expect(combined).not.toContain("DISABLE_AUTOUPDATER")
+    expect(combined).not.toContain("OPENCODE_DISABLE_AUTOUPDATE")
+  })
+
+  test("ships terminal profiles for installed CLIs not already built into Rookery", () => {
+    const profiles = agents?.terminalProfiles ?? []
+    expect(profiles).toEqual(["tui/opencode.yaml", "tui/pi.yaml", "tui/gemini.yaml"])
+    for (const file of profiles) {
+      expect(existsSync(join(dir, file))).toBe(true)
+      const content = read(file)
+      expect(content).toContain("profile:")
+      expect(content).toContain("match:")
+    }
+    expect(profiles.some((p) => p.includes("claude") || p.includes("codex"))).toBe(false)
   })
 })

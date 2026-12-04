@@ -1,0 +1,140 @@
+# opencode CLI, written against OpenCode 2.4.4.
+#
+# opencode runs on the alternate screen with a left-bordered prompt box ("┃ ...")
+# above a key hint bar ("shift+tab agents  ctrl+p commands") and a version status
+# node at the bottom right.
+
+profile:
+  id: opencode
+  name: opencode
+  match: {command: opencode, version: ">=1.19"}
+  version-from-screen: '(?m)^\s*(\d+\.\d+\.\d+)\s*$'
+  unrecognised-after: 10s
+  agent:
+    working: working
+    idle: idle
+    awaiting-approval: permission
+    awaiting-input: question
+
+node:
+  - tag: prompt-hint
+    last: true
+    where:
+      role: hint
+      text-matches: '(shift\+tab|ctrl\+p|esc interrupt|agents|commands)'
+
+  # The prompt sits in a left-bordered block above the hint line; when empty its
+  # "Ask anything…" placeholder can look like progress to the generic segmenter.
+  - tag: prompt
+    role: input
+    last: true
+    where:
+      starts-with: "┃"
+      above: prompt-hint
+      any:
+        - focused: true
+        - text-contains: "Ask anything"
+
+  - tag: spinner
+    where:
+      role: progress
+      busy: true
+      not: {tag: prompt}
+
+  - tag: approval
+    role: dialog
+    first: true
+    where:
+      role: [dialog, pane]
+      text-matches: '(?i)(permission|allow|approve|confirm)'
+      has: {role: menu}
+
+  - tag: choices
+    first: true
+    where: {role: menu}
+
+state:
+  - name: awaiting-approval
+    when: {exists: approval}
+
+  - name: awaiting-input
+    when:
+      not-exists: prompt
+      find: {role: dialog, has: {role: menu}}
+
+  - name: working
+    when:
+      any:
+        - any-text-matches: '(?i)esc (again )?to interrupt|esc interrupt'
+        - exists: spinner
+
+  - name: idle
+    when: {exists: prompt}
+
+  - name: starting
+    when: {until-seen: idle}
+
+action:
+  - name: submit
+    description: Paste a prompt and send it.
+    require: {state: idle, hold: 300ms}
+    steps:
+      - paste: $text
+      - wait: {text-in: prompt, contains: $text}
+        timeout: 5s
+      - key: enter
+    expect:
+      within: 15s
+      any:
+        - state: [working, awaiting-approval, awaiting-input]
+        - empty: prompt
+
+  - name: submit-paste
+    description: Paste a prompt of several lines and send it.
+    require: {state: idle, hold: 300ms}
+    steps:
+      - paste: $text
+      - wait: {not: {empty: prompt}}
+        timeout: 5s
+      - key: enter
+    expect:
+      within: 15s
+      any:
+        - state: [working, awaiting-approval, awaiting-input]
+        - empty: prompt
+
+  - name: approve
+    description: Allow the requested action (the first option).
+    require: {state: awaiting-approval, hold: 300ms}
+    steps:
+      - select: {in: choices, index: 0}
+      - key: enter
+    expect: {not-exists: approval, within: 5s}
+
+  - name: deny
+    description: Reject the requested action (Esc).
+    require: {state: awaiting-approval, hold: 300ms}
+    steps:
+      - key: esc
+    expect: {not-exists: approval, within: 5s}
+
+  - name: interrupt
+    require: {state: working, hold: 300ms}
+    steps:
+      - key: esc
+    expect: {not: [working], within: 5s}
+
+  - name: choose
+    description: Pick an option of the open dialog by its number, shortcut or label.
+    require: {state: [awaiting-input, awaiting-approval], hold: 300ms}
+    steps:
+      - select: {in: choices, option: $option}
+      - key: enter
+    expect: {changed: choices, within: 5s}
+
+  - name: clear-prompt
+    description: Delete what is typed in the prompt.
+    require: {state: idle, hold: 300ms}
+    steps:
+      - key: ctrl+u
+    expect: {empty: prompt, within: 3s}
