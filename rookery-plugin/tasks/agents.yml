@@ -11,18 +11,24 @@
     rookery_agents_local_bin: "{{ ansible_facts.getent_passwd[rookery_user][4] }}/.local/bin"
     rookery_agents_npm_dir: "{{ ansible_facts.getent_passwd[rookery_user][4] }}/.local/share/parrot/agents"
     rookery_agents_proxy: "{{ dict(['https_proxy', 'http_proxy', 'no_proxy', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'] | zip(query('ansible.builtin.env', 'https_proxy', 'http_proxy', 'no_proxy', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'))) | dict2items | rejectattr('value', 'equalto', '') | items2dict }}"
-- name: Ensure the agent's local bin folder exists
+- name: Ensure the agent's local bin folders exist
   ansible.builtin.file:
-    path: "{{ rookery_agents_local_bin }}"
+    path: "{{ item }}"
     state: directory
     owner: "{{ rookery_user }}"
     group: "{{ rookery_user }}"
     mode: "0755"
-- name: Ensure the agent's CLI cache folder exists
+  loop:
+    - "{{ rookery_agents_home }}/.local"
+    - "{{ rookery_agents_local_bin }}"
+- name: Ensure the agent's CLI cache and state folders exist
   ansible.builtin.file:
-    path: /var/cache/parrot-agents
+    path: "{{ item }}"
     state: directory
     mode: "0755"
+  loop:
+    - /var/cache/parrot-agents
+    - /var/lib/parrot-agents
 - name: Ensure Parrot's Bun runtime is installed for npm-distributed CLIs
   ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/bun.yml"
   when: (rookery_parrot_pi | default(false) | bool) or (rookery_parrot_gemini | default(false) | bool)
@@ -55,8 +61,16 @@
             mode: "0644"
         - name: Install Claude Code as the agent
           ansible.builtin.command:
-            argv: [runuser, -u, "{{ rookery_user }}", --, /bin/bash, /var/cache/parrot-agents/claude-install.sh]
-          environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home, 'PATH': rookery_agents_local_bin ~ ':/usr/local/bin:/usr/bin:/bin'}) }}"
+            argv:
+              - runuser
+              - -u
+              - "{{ rookery_user }}"
+              - --
+              - env
+              - "PATH={{ rookery_agents_local_bin }}:/usr/local/bin:/usr/bin:/bin"
+              - /bin/bash
+              - /var/cache/parrot-agents/claude-install.sh
+          environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home}) }}"
           changed_when: true
     - name: Link Claude Code onto the system PATH
       ansible.builtin.file:
@@ -64,16 +78,21 @@
         dest: /usr/local/bin/claude
         state: link
         force: true
+    - name: Verify Claude Code and record install marker
+      ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/verify-cli.yml"
+      vars:
+        rookery_agents_verify_id: claude
 
 - name: Uninstall Claude Code
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/uninstall-cli.yml"
   when: not (rookery_parrot_claude | default(true) | bool)
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /usr/local/bin/claude
-    - "{{ rookery_agents_local_bin }}/claude"
-    - "{{ rookery_agents_home }}/.local/share/claude"
+  vars:
+    rookery_agents_uninstall:
+      id: claude
+      link_target: "{{ rookery_agents_local_bin }}/claude"
+      paths:
+        - "{{ rookery_agents_local_bin }}/claude"
+        - "{{ rookery_agents_home }}/.local/share/claude"
 
 # ---- Codex ----
 - name: Install or update Codex
@@ -95,8 +114,16 @@
         mode: "0644"
     - name: Install or update Codex as the agent
       ansible.builtin.command:
-        argv: [runuser, -u, "{{ rookery_user }}", --, /bin/sh, /var/cache/parrot-agents/codex-install.sh]
-      environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home, 'CODEX_NON_INTERACTIVE': '1', 'CODEX_INSTALL_DIR': rookery_agents_local_bin, 'PATH': rookery_agents_local_bin ~ ':/usr/local/bin:/usr/bin:/bin'}) }}"
+        argv:
+          - runuser
+          - -u
+          - "{{ rookery_user }}"
+          - --
+          - env
+          - "PATH={{ rookery_agents_local_bin }}:/usr/local/bin:/usr/bin:/bin"
+          - /bin/sh
+          - /var/cache/parrot-agents/codex-install.sh
+      environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home, 'CODEX_NON_INTERACTIVE': '1', 'CODEX_INSTALL_DIR': rookery_agents_local_bin}) }}"
       changed_when: false
     - name: Read Codex version after installer
       ansible.builtin.command:
@@ -111,17 +138,22 @@
         dest: /usr/local/bin/codex
         state: link
         force: true
+    - name: Verify Codex and record install marker
+      ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/verify-cli.yml"
+      vars:
+        rookery_agents_verify_id: codex
 
 - name: Uninstall Codex
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/uninstall-cli.yml"
   when: not (rookery_parrot_codex | default(true) | bool)
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /usr/local/bin/codex
-    - "{{ rookery_agents_local_bin }}/codex"
-    - "{{ rookery_agents_local_bin }}/codex-code-mode-host"
-    - "{{ rookery_agents_home }}/.codex/packages/standalone"
+  vars:
+    rookery_agents_uninstall:
+      id: codex
+      link_target: "{{ rookery_agents_local_bin }}/codex"
+      paths:
+        - "{{ rookery_agents_local_bin }}/codex"
+        - "{{ rookery_agents_local_bin }}/codex-code-mode-host"
+        - "{{ rookery_agents_home }}/.codex/packages/standalone"
 
 # ---- opencode ----
 - name: Install or update opencode
@@ -168,21 +200,23 @@
         - name: Verify opencode SHA-512 integrity digest
           ansible.builtin.command:
             argv:
-              - /bin/bash
+              - python3
               - -c
-              - 'set -euo pipefail; actual="sha512-$(openssl dgst -sha512 -binary "$1" | base64 -w0)"; [ "$actual" = "$2" ]'
-              - _
+              - 'import base64, hashlib, sys; actual = "sha512-" + base64.b64encode(hashlib.sha512(open(sys.argv[1], "rb").read()).digest()).decode(); sys.exit(0 if actual == sys.argv[2] else 1)'
               - "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
               - "{{ rookery_agents_opencode_npm.json.dist.integrity }}"
           when: rookery_agents_opencode_npm.json.dist.integrity is defined and rookery_agents_opencode_npm.json.dist.integrity is match('^sha512-')
           changed_when: false
-        - name: Ensure opencode bin directory exists
+        - name: Ensure opencode bin directories exist
           ansible.builtin.file:
-            path: "{{ rookery_agents_home }}/.opencode/bin"
+            path: "{{ item }}"
             state: directory
             owner: "{{ rookery_user }}"
             group: "{{ rookery_user }}"
             mode: "0755"
+          loop:
+            - "{{ rookery_agents_home }}/.opencode"
+            - "{{ rookery_agents_home }}/.opencode/bin"
         - name: Extract opencode binary as the agent
           ansible.builtin.command:
             argv:
@@ -210,16 +244,20 @@
         dest: /usr/local/bin/opencode
         state: link
         force: true
+    - name: Verify opencode and record install marker
+      ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/verify-cli.yml"
+      vars:
+        rookery_agents_verify_id: opencode
 
 - name: Uninstall opencode
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/uninstall-cli.yml"
   when: not (rookery_parrot_opencode | default(false) | bool)
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /usr/local/bin/opencode
-    - "{{ rookery_agents_home }}/.opencode/bin/opencode"
-    - "{{ rookery_agents_home }}/.opencode/bin/opencode2"
+  vars:
+    rookery_agents_uninstall:
+      id: opencode
+      link_target: "{{ rookery_agents_home }}/.opencode/bin/opencode"
+      paths:
+        - "{{ rookery_agents_home }}/.opencode/bin/opencode"
 
 # ---- Pi and Gemini CLI (npm packages installed via Parrot's Bun with --ignore-scripts as the agent) ----
 - name: Manage npm-distributed agent CLIs

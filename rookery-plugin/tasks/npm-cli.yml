@@ -3,13 +3,31 @@
 - name: "Install or update {{ rookery_agents_cli.id }}"
   when: rookery_agents_cli.enabled | bool
   block:
-    - name: "Ensure {{ rookery_agents_cli.id }} install folder exists"
+    - name: "Ensure {{ rookery_agents_cli.id }} install folders exist"
       ansible.builtin.file:
-        path: "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}"
+        path: "{{ dir_item }}"
         state: directory
         owner: "{{ rookery_user }}"
         group: "{{ rookery_user }}"
         mode: "0755"
+      loop:
+        - "{{ rookery_agents_home }}/.local/share"
+        - "{{ rookery_agents_home }}/.local/share/parrot"
+        - "{{ rookery_agents_npm_dir }}"
+        - "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}"
+        - "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}/install"
+        - "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}/install/global"
+      loop_control:
+        loop_var: dir_item
+    # Keep Bun from walking up to a package.json in the agent's home directory.
+    - name: "Ensure {{ rookery_agents_cli.id }} global manifest exists"
+      ansible.builtin.copy:
+        dest: "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}/install/global/package.json"
+        content: "{}\n"
+        force: false
+        owner: "{{ rookery_user }}"
+        group: "{{ rookery_user }}"
+        mode: "0644"
     - name: "Read installed {{ rookery_agents_cli.id }} version"
       ansible.builtin.command:
         argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}", --version]
@@ -53,15 +71,18 @@
         dest: "/usr/local/bin/{{ rookery_agents_cli.id }}"
         state: link
         force: true
+    - name: "Verify {{ rookery_agents_cli.id }} and record install marker"
+      ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/verify-cli.yml"
+      vars:
+        rookery_agents_verify_id: "{{ rookery_agents_cli.id }}"
 
 - name: "Uninstall {{ rookery_agents_cli.id }}"
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/uninstall-cli.yml"
   when: not (rookery_agents_cli.enabled | bool)
-  ansible.builtin.file:
-    path: "{{ path_item }}"
-    state: absent
-  loop:
-    - "/usr/local/bin/{{ rookery_agents_cli.id }}"
-    - "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}"
-    - "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}"
-  loop_control:
-    loop_var: path_item
+  vars:
+    rookery_agents_uninstall:
+      id: "{{ rookery_agents_cli.id }}"
+      link_target: "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}"
+      paths:
+        - "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}"
+        - "{{ rookery_agents_npm_dir }}/{{ rookery_agents_cli.id }}"

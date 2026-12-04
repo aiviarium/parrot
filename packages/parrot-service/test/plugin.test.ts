@@ -90,7 +90,9 @@ describe("the Rookery plugin", () => {
   test("tasks/agents.yml converges every declared CLI as the agent account without disabling auto-update", () => {
     const agentsTasks = read("tasks/agents.yml")
     const npmTasks = read("tasks/npm-cli.yml")
-    const combined = `${agentsTasks}\n${npmTasks}`
+    const verifyTasks = read("tasks/verify-cli.yml")
+    const uninstallTasks = read("tasks/uninstall-cli.yml")
+    const combined = `${agentsTasks}\n${npmTasks}\n${verifyTasks}\n${uninstallTasks}`
 
     for (const field of Object.keys(configFieldsOf("agents"))) {
       expect(agentsTasks).toContain(`rookery_parrot_${field}`)
@@ -109,6 +111,38 @@ describe("the Rookery plugin", () => {
     expect(agentsTasks).toContain("sha512-")
     expect(combined).not.toContain("DISABLE_AUTOUPDATER")
     expect(combined).not.toContain("OPENCODE_DISABLE_AUTOUPDATE")
+    expect(verifyTasks).toContain("--version")
+    expect(verifyTasks).toContain("/var/lib/parrot-agents/")
+  })
+
+  test("uninstall tasks are gated on install markers, check /usr/local/bin symlinks, and never touch credential folders", () => {
+    const agentsTasks = read("tasks/agents.yml")
+    const npmTasks = read("tasks/npm-cli.yml")
+    const uninstallTasks = read("tasks/uninstall-cli.yml")
+    const combined = `${agentsTasks}\n${npmTasks}\n${uninstallTasks}`
+
+    // Every uninstall path goes through uninstall-cli.yml and is gated on the per-CLI marker.
+    expect(agentsTasks).toContain("tasks/uninstall-cli.yml")
+    expect(npmTasks).toContain("tasks/uninstall-cli.yml")
+    expect(uninstallTasks).toContain("/var/lib/parrot-agents/{{ rookery_agents_uninstall.id }}")
+    expect(uninstallTasks).toContain("when: rookery_agents_uninstall_marker.stat.exists")
+
+    // /usr/local/bin/<id> is removed only when stat confirms it is the symlink this feature created.
+    expect(uninstallTasks).toContain("follow: false")
+    expect(uninstallTasks).toContain("islnk")
+    expect(uninstallTasks).toContain("lnk_target")
+    expect(uninstallTasks).toContain("rookery_agents_uninstall.link_target")
+
+    // Credential and config directories are never referenced or removed.
+    for (const forbidden of ["/.claude", "/.config", "/.pi", "/.gemini"]) {
+      expect(combined).not.toContain(forbidden)
+    }
+    // Only the standalone package directory inside .codex may be named, never .codex itself.
+    const codexMatches = combined.match(/\.codex[^\s"']*/g) ?? []
+    expect(codexMatches.length).toBeGreaterThan(0)
+    for (const match of codexMatches) {
+      expect(match).toBe(".codex/packages/standalone")
+    }
   })
 
   test("ships terminal profiles for installed CLIs not already built into Rookery", () => {
