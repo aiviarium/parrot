@@ -154,6 +154,12 @@ describe("an agent in a terminal", () => {
     expect((await gone.runtime.listProviders())[0]!.detail).toContain("no terminal profile for tool")
   })
 
+  test("is ready for a program the command gives by its path, whose profile names its file", async () => {
+    const provider = new TerminalProvider(terminalAgent("tool-tui=/opt/tool/tool"), new ScriptedHost(), {})
+    const { runtime } = runtimeWith([provider])
+    expect((await runtime.listProviders())[0]).toMatchObject({ id: "tool-tui", status: "ready" })
+  })
+
   test("starts the program in a terminal labelled with the session, and types a prompt into it", async () => {
     const { runtime, cwd, h } = terminal()
     const s = await runtime.start({ provider: "tool-tui", cwd }, "")
@@ -280,6 +286,23 @@ describe("an agent in a terminal", () => {
     const m = watch(runtime, s.id)
     await m.until((x) => x.synced, "the watch")
     h.exit("term-1", 3)
+    await m.until((x) => x.session?.state === "stopped", "the end")
+    expect(m.session?.error ?? "").toContain("code 3")
+  })
+
+  test("a prompt that ends the program ends the session with its code, without waiting for the action", async () => {
+    const h = new ScriptedHost()
+    const call = h.call.bind(h)
+    // The profile's action waits for a screen the program never draws again.
+    h.call = ((method, input) =>
+      method === "Terminals.act" ? new Promise(() => {}) : call(method, input)) as typeof h.call
+    const { runtime, cwd } = terminal(h)
+    const s = await runtime.start({ provider: "tool-tui", cwd }, "")
+    const m = watch(runtime, s.id)
+    await m.until((x) => x.synced, "the watch")
+    const sent = runtime.prompt({ session: s.id, prompt: { text: "/exit" } })
+    h.exit("term-1", 3)
+    await sent
     await m.until((x) => x.session?.state === "stopped", "the end")
     expect(m.session?.error ?? "").toContain("code 3")
   })

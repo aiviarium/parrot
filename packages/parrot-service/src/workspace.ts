@@ -8,15 +8,17 @@ import type { Workspace } from "@aiviarium/parrot-api"
 const GIT_TIMEOUT_MS = 5_000
 
 async function git(cwd: string, ...args: string[]): Promise<string | undefined> {
-  const proc = Bun.spawn(["git", ...args], {
-    cwd,
-    stdout: "pipe",
-    stderr: "ignore",
-    stdin: "ignore",
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-  })
-  const timer = setTimeout(() => proc.kill(), GIT_TIMEOUT_MS)
+  let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    // Starting git fails when it is not installed or not on the service's path: the folder is then a plain one.
+    const proc = Bun.spawn(["git", ...args], {
+      cwd,
+      stdout: "pipe",
+      stderr: "ignore",
+      stdin: "ignore",
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    })
+    timer = setTimeout(() => proc.kill(), GIT_TIMEOUT_MS)
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
     return code === 0 ? out.trim() : undefined
   } catch {

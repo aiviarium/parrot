@@ -26,6 +26,17 @@ describe("workspaceOf", () => {
     expect(await workspaceOf(dir)).toEqual({ path: dir, worktree: false })
   })
 
+  test("a service that cannot start git reports a path alone", async () => {
+    const dir = folder()
+    const path = process.env.PATH
+    process.env.PATH = join(dir, "nothing-here")
+    try {
+      expect(await workspaceOf(dir)).toEqual({ path: dir, worktree: false })
+    } finally {
+      process.env.PATH = path
+    }
+  })
+
   test("a folder in a checkout names its root, branch and commit, and tells a linked worktree", async () => {
     const repo = folder()
     git(repo, "init", "-q", "-b", "main")
