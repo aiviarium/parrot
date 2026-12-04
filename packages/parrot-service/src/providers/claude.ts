@@ -19,6 +19,7 @@ import type {
   StartOptions,
   TurnEnd,
 } from "../provider"
+import { firstUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 import { headLines, older, QUIET, versionOf, within } from "./records"
 
@@ -108,6 +109,11 @@ export class ClaudeProvider implements Provider {
     return env
   }
 
+  /** Forgets what the last probe found, so the next listing looks again. */
+  refresh() {
+    this.probed = undefined
+  }
+
   async info(): Promise<ProviderInfo> {
     if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
       this.probed = { at: Date.now(), info: this.probe() }
@@ -164,6 +170,29 @@ export class ClaudeProvider implements Provider {
         return { ...info, status: "signedOut", detail: "Claude Code is not signed in: run claude to sign in" }
     }
     return info
+  }
+
+  /**
+   * Runs `claude auth login`: it prints the page to open and waits for the code that page shows, which goes to
+   * its standard input.
+   */
+  async signIn(flow: SignInFlow, signal: AbortSignal) {
+    await runLogin({
+      command: [...this.command, "auth", "login"],
+      env: this.env(),
+      flow,
+      signal,
+      read: (out) => {
+        const url = firstUrl(out)
+        const prompt = /paste code here/i.test(out)
+        return { ...(url ? { url } : {}), prompt, complete: !!url && prompt }
+      },
+      text: () => "Open the page, sign in with your Anthropic account, and paste the code it shows.",
+    })
+  }
+
+  async signOut() {
+    await runShort([...this.command, "auth", "logout"], this.env())
   }
 
   /** What a running CLI said it offers, which every later listing shows. */

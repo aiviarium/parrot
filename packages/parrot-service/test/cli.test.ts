@@ -40,6 +40,34 @@ describe("parrot serve --stdio", () => {
   })
 })
 
+describe("parrot serve --fake-sign-in", () => {
+  test("starts the fake provider signed out, and a client signs it in", async () => {
+    const { conn, exited } = spawn(
+      process.execPath,
+      [CLI, "serve", "--stdio", "--memory", "--provider", "fake", "--fake-sign-in"],
+      { killAfterMs: 5_000 },
+    )
+    const parent = await within(Session.accept(conn, {}), "the handshake")
+    const client = new AgentsClient(parent, "parrot")
+    expect((await client.call("Providers.list", null))[0]).toMatchObject({ id: "fake", status: "signedOut" })
+    const steps = client.stream("Providers.signIn", { provider: "fake" })[Symbol.asyncIterator]()
+    await within(steps.next(), "the page to open")
+    const paste = await within(steps.next(), "the code to paste")
+    if (paste.done || paste.value.variant !== "step") throw new Error("expected a step")
+    await client.call("Providers.answerSignIn", {
+      provider: "fake",
+      step: paste.value.value.id,
+      code: "fake-code",
+    })
+    expect((await within(steps.next(), "the end")).value).toMatchObject({
+      variant: "finished",
+      value: { status: "ready" },
+    })
+    await parent.close()
+    expect(await within(exited, "the service to exit")).toEqual({ code: 0, signal: null })
+  })
+})
+
 describe("an agent in a terminal", () => {
   const serve = (...args: string[]) =>
     spawn(process.execPath, [CLI, "serve", "--stdio", "--memory", ...args], {

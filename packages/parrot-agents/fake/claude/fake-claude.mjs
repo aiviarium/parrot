@@ -4,12 +4,37 @@
 // `claude-code` TUI profile reads, and writes the JSONL transcript a terminal driver can follow. Both
 // keep what was said in one place per session id, so a session switched from one mode to the other
 // resumes with its history. The directives they understand are listed in each. `auth status --json` says it
-// is signed in, unless FAKE_CLAUDE_SIGNED_OUT is set.
+// is signed in, unless FAKE_CLAUDE_SIGNED_OUT is set. With FAKE_CLAUDE_STATE, a file, it is signed in while
+// the file exists: `auth login` prints a page to open, waits for the code on stdin (`fake-code`) and
+// creates the file, and `auth logout` removes it.
+import { existsSync, rmSync, writeFileSync } from "node:fs"
+import { createInterface } from "node:readline"
+
 const args = process.argv.slice(2)
+const state = process.env.FAKE_CLAUDE_STATE
+const signedIn = () => (state ? existsSync(state) : !process.env.FAKE_CLAUDE_SIGNED_OUT)
 if (args.includes("--version")) process.stdout.write("2.1.325 (Claude Code, fake)\n")
 else if (args[0] === "auth" && args[1] === "status")
+  process.stdout.write(`${JSON.stringify({ loggedIn: signedIn(), authMethod: "fake" })}\n`)
+else if (args[0] === "auth" && args[1] === "logout") {
+  if (state) rmSync(state, { force: true })
+  process.stdout.write("Successfully logged out\n")
+} else if (args[0] === "auth" && args[1] === "login") {
   process.stdout.write(
-    `${JSON.stringify({ loggedIn: !process.env.FAKE_CLAUDE_SIGNED_OUT, authMethod: "fake" })}\n`,
+    "Opening browser to sign in…\nIf the browser did not open, visit: https://example.com/fake-claude/oauth/authorize?code=true\n\n",
   )
-else if (args.includes("-p")) await import("./stream-json.mjs")
+  process.stdout.write("Paste code here if prompted > ")
+  const line = await new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin })
+    rl.once("line", resolve)
+    rl.once("close", () => resolve(undefined))
+  })
+  if (line?.trim() !== "fake-code") {
+    process.stderr.write("\nLogin failed: invalid code\n")
+    process.exit(1)
+  }
+  if (state) writeFileSync(state, "signed in\n")
+  process.stdout.write("\nLogin successful\n")
+  process.exit(0)
+} else if (args.includes("-p")) await import("./stream-json.mjs")
 else await import("./tui.mjs")

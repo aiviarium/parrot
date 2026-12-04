@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.0.0"
+export const VERSION = "1.1.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -664,6 +664,46 @@ export function agents(): Builder {
     O("url", T.string, "Where to sign in."),
     O("code", T.string, "A code to enter there."),
   )
+  // ── signing in ──
+
+  const signInInput = b.struct(
+    70,
+    "SignInInput",
+    "Which provider to sign in to.",
+    F("provider", T.string, "The provider's id, as Providers.list names it."),
+  )
+  const signInStep = b.struct(
+    71,
+    "SignInStep",
+    "What a person has to do for the provider's sign-in to go on.",
+    F("id", T.string, "The step's id, which Providers.answerSignIn names."),
+    F(
+      "auth",
+      authRequest,
+      "What to do: the text, the URL to open and the code to enter there, as for a request.",
+    ),
+    F(
+      "expectsCode",
+      T.bool,
+      "The sign-in page shows a code that the person pastes back with Providers.answerSignIn.",
+    ),
+  )
+  const signInEvent = b.union(
+    72,
+    "SignInEvent",
+    "What a sign-in tells. Readers ignore a variant they don't know.",
+    V("step", signInStep, "A person has to do something."),
+    V("finished", provider, "The sign-in is over, and this is the provider now, with its new status."),
+  )
+  const signInAnswer = b.struct(
+    73,
+    "SignInAnswer",
+    "The code a person pasted for a sign-in step.",
+    F("provider", T.string, "The provider being signed in to."),
+    F("step", T.string, "The step's id."),
+    F("code", T.string, "What the sign-in page showed."),
+  )
+
   const requestBody = b.union(
     152,
     "RequestBody",
@@ -772,14 +812,36 @@ export function agents(): Builder {
 
   // ── services ──
 
-  b.service(0, "Providers", "The agent CLIs this service can run.").method(
-    0,
-    "list",
-    T.unit,
-    list(provider),
-    "Every provider, with its status, models, efforts, modes and features.",
-    { idempotent: true },
-  )
+  b.service(0, "Providers", "The agent CLIs this service can run.")
+    .method(
+      0,
+      "list",
+      T.unit,
+      list(provider),
+      "Every provider, with its status, models, efforts, modes and features.",
+      { idempotent: true },
+    )
+    .method(
+      1,
+      "signIn",
+      signInInput,
+      stream(signInEvent),
+      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service.",
+    )
+    .method(
+      2,
+      "answerSignIn",
+      signInAnswer,
+      T.unit,
+      "Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open.",
+    )
+    .method(
+      3,
+      "signOut",
+      T.string,
+      provider,
+      "Signs the CLI out, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service.",
+    )
 
   b.service(1, "Sessions", "Sessions, their prompts and their history.")
     .method(10, "list", sessionQuery, list(session), "The sessions that match.", { idempotent: true })

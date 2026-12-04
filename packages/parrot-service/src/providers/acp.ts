@@ -68,6 +68,11 @@ export class AcpProvider implements Provider {
     if (o.commands) this.offer.commands = o.commands
   }
 
+  /** Forgets what the last probe found, so the next listing looks again. */
+  refresh() {
+    this.probed = undefined
+  }
+
   async info(): Promise<ProviderInfo> {
     if (!this.probed || Date.now() - this.probed.at > this.probed.ttl) {
       const probed = { at: Date.now(), ttl: PROBE_TTL_MS, info: this.probe() }

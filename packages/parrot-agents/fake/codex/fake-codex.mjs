@@ -8,7 +8,10 @@
 // A message is read as directives in double brackets; text outside them is ignored. Without any, the
 // answer is "You said: <message>". A message that steers a turn is answered "Also: <message>" at its next
 // step. The app server writes a rollout file in the real one's place and shape, and resumes a thread from
-// one another program wrote. `login status` says it is signed in, unless FAKE_CODEX_SIGNED_OUT is set.
+// one another program wrote. `login status` says it is signed in, unless FAKE_CODEX_SIGNED_OUT is set. With
+// FAKE_CODEX_STATE, a file, it is signed in while the file exists: `login --device-auth` prints a page and a
+// code, creates the file after FAKE_CODEX_LOGIN_MS (300) as if the code had been entered, and `logout` removes
+// it.
 //
 //   [[text:Hello there]]           streams the text, word by word
 //   [[slow:40]]                    waits 40 ms between streamed words from here on
@@ -28,7 +31,15 @@
 //   [[garble:3000]]                (terminal UI only) a screen no profile state matches, for 3 s
 import { execSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
@@ -753,8 +764,24 @@ async function appServer() {
 
 const args = process.argv.slice(2)
 if (args.includes("--version")) process.stdout.write("codex-cli 0.167.1 (fake)\n")
-else if (args[0] === "login" && args[1] === "status") {
-  if (process.env.FAKE_CODEX_SIGNED_OUT) {
+else if (args[0] === "logout") {
+  if (process.env.FAKE_CODEX_STATE) rmSync(process.env.FAKE_CODEX_STATE, { force: true })
+  process.stderr.write("Successfully logged out\n")
+} else if (args[0] === "login" && args[1] === "--device-auth") {
+  process.stdout.write(
+    "\nWelcome to Codex\n\nFollow these steps to sign in with ChatGPT using device code authorization:\n\n" +
+      "1. Open this link in your browser and sign in to your account\n   https://example.com/fake-codex/device\n\n" +
+      "2. Enter this one-time code (expires in 15 minutes)\n   FAKE-12345\n",
+  )
+  await new Promise((r) => setTimeout(r, Number(process.env.FAKE_CODEX_LOGIN_MS ?? 300)))
+  if (process.env.FAKE_CODEX_STATE) writeFileSync(process.env.FAKE_CODEX_STATE, "signed in\n")
+  process.stdout.write("\nSuccessfully logged in\n")
+} else if (args[0] === "login" && args[1] === "status") {
+  if (
+    process.env.FAKE_CODEX_STATE
+      ? !existsSync(process.env.FAKE_CODEX_STATE)
+      : process.env.FAKE_CODEX_SIGNED_OUT
+  ) {
     process.stderr.write("Not logged in\n")
     process.exitCode = 1
   } else process.stderr.write("Logged in using ChatGPT\n")

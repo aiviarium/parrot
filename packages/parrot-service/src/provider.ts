@@ -5,6 +5,7 @@
 
 import type { PromptPayload, Settings, Sink } from "@aiviarium/parrot-agents/sink"
 import type { Answer, NativeRef, Provider as ProviderInfo } from "@aiviarium/parrot-api"
+import type { SignInFlow } from "./signin"
 
 export type {
   ItemOptions,
@@ -14,6 +15,7 @@ export type {
   Sink,
   TurnEnd,
 } from "@aiviarium/parrot-agents/sink"
+export type { SignInFlow, SignInStepInfo } from "./signin"
 export type { ProviderInfo }
 
 export interface StartOptions {
@@ -58,6 +60,16 @@ export interface Provider {
   /** What the CLI offers now. Cheap to call: a provider caches what is slow to find out. */
   info(): Promise<ProviderInfo>
   start(opts: StartOptions, sink: Sink): Promise<Binding>
+  /**
+   * Signs the CLI in, as the account the service runs as: runs its own login, tells the person what to do through
+   * the flow, and resolves once the CLI is signed in. A failed sign-in rejects with what the CLI said, and the
+   * signal aborts a sign-in a client cancelled. Only for CLIs whose login the service can drive.
+   */
+  signIn?(flow: SignInFlow, signal: AbortSignal): Promise<void>
+  /** Signs the CLI out. Only with signIn. */
+  signOut?(): Promise<void>
+  /** Forgets what info() knew, so the next call finds out again, such as after a sign-in. */
+  refresh?(): void
   /** The sessions the CLI recorded, the most recently changed first. Only with the attach feature. */
   discover?(query: { under?: string; limit?: number }): Promise<Recorded[]>
   /**

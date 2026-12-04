@@ -20,6 +20,9 @@ import type {
   RequestQuery,
   Session,
   SessionQuery,
+  SignInAnswer,
+  SignInEvent,
+  SignInInput,
   StartInput,
   WatchInput,
   Workspace,
@@ -29,6 +32,7 @@ import { notFound, ParrotError } from "./errors"
 import { newId } from "./ids"
 import type { Provider, ProviderInfo } from "./provider"
 import { messageOf, SessionRuntime, titleOf, WATCH_BACKLOG } from "./session"
+import type { SignInFlow, SignInStepInfo } from "./signin"
 import type { Store } from "./store"
 import { workspaceOf } from "./workspace"
 
@@ -48,7 +52,17 @@ interface ListWatcher {
   listed: Set<string>
 }
 
+/** A sign-in that is going on: what cancels it, and the steps that wait for a pasted code. */
+interface ActiveSignIn {
+  abort: AbortController
+  pending: Map<string, (code: string) => void>
+}
+
+/** How many steps a sign-in may have waiting for a client that reads slowly. */
+const SIGN_IN_BACKLOG = 32
+
 export class Runtime {
+  private readonly signingIn = new Map<string, ActiveSignIn>()
   private readonly providers: Map<string, Provider>
   private readonly sessions = new Map<string, SessionRuntime>()
   private readonly listWatchers = new Set<ListWatcher>()
@@ -95,6 +109,105 @@ export class Runtime {
         ),
       ),
     )
+  }
+
+  // ── signing in ──
+
+  /**
+   * Signs in to a provider's CLI and tells what the person has to do, step by step, until it ends with the
+   * provider as it is then. A second sign-in to the same provider replaces the first.
+   */
+  signIn(input: SignInInput, signal: AbortSignal): AsyncIterable<SignInEvent> {
+    const provider = this.provider(input.provider)
+    if (!provider.signIn)
+      throw new ParrotError(
+        "failed_precondition",
+        `${provider.id} has no sign-in through this service: sign in with its own CLI as the account the service runs as`,
+      )
+    this.signingIn.get(provider.id)?.abort.abort()
+    const channel = new Channel<SignInEvent>(SIGN_IN_BACKLOG)
+    const active: ActiveSignIn = { abort: new AbortController(), pending: new Map() }
+    this.signingIn.set(provider.id, active)
+    const stop = () => active.abort.abort()
+    if (signal.aborted) stop()
+    else signal.addEventListener("abort", stop, { once: true })
+    const step = (info: SignInStepInfo, expectsCode: boolean) => {
+      const id = newId("g")
+      channel.push({
+        variant: "step",
+        value: {
+          id,
+          auth: {
+            text: info.text,
+            ...(info.url ? { url: info.url } : {}),
+            ...(info.code ? { code: info.code } : {}),
+          },
+          expectsCode,
+        },
+      })
+      return id
+    }
+    const flow: SignInFlow = {
+      show: (info) => void step(info, false),
+      ask: (info) =>
+        new Promise<string>((resolve, reject) => {
+          const id = step(info, true)
+          active.pending.set(id, resolve)
+          active.abort.signal.addEventListener("abort", () => reject(new Error("the sign-in ended")), {
+            once: true,
+          })
+        }),
+    }
+    void (async () => {
+      try {
+        await provider.signIn!(flow, active.abort.signal)
+        provider.refresh?.()
+        channel.push({ variant: "finished", value: await provider.info() })
+        channel.end()
+      } catch (e) {
+        provider.refresh?.()
+        channel.end(
+          active.abort.signal.aborted
+            ? undefined
+            : new ParrotError("failed_precondition", `signing in to ${provider.id} failed: ${messageOf(e)}`),
+        )
+      } finally {
+        signal.removeEventListener("abort", stop)
+        if (this.signingIn.get(provider.id) === active) this.signingIn.delete(provider.id)
+      }
+    })()
+    return channel
+  }
+
+  /** Gives the open step of a sign-in the code a person pasted. */
+  async answerSignIn(input: SignInAnswer): Promise<void> {
+    const resolve = this.signingIn.get(this.provider(input.provider).id)?.pending.get(input.step)
+    if (!resolve)
+      throw new ParrotError(
+        "failed_precondition",
+        `${input.provider} has no sign-in step ${input.step} waiting for a code`,
+      )
+    this.signingIn.get(input.provider)!.pending.delete(input.step)
+    resolve(input.code.trim())
+  }
+
+  /** Signs a provider's CLI out, and answers with the provider as it is then. */
+  async signOut(id: string): Promise<ProviderInfo> {
+    const provider = this.provider(id)
+    if (!provider.signOut)
+      throw new ParrotError(
+        "failed_precondition",
+        `${provider.id} has no sign-out through this service: sign out with its own CLI as the account the service runs as`,
+      )
+    this.signingIn.get(id)?.abort.abort()
+    try {
+      await provider.signOut()
+    } catch (e) {
+      provider.refresh?.()
+      throw new ParrotError("failed_precondition", `signing out of ${provider.id} failed: ${messageOf(e)}`)
+    }
+    provider.refresh?.()
+    return provider.info()
   }
 
   private provider(id: string): Provider {

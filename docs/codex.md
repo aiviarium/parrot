@@ -65,4 +65,6 @@ An attached thread follows its rollout while no app server of the service runs i
 | `signedOut` | `codex login status` fails, and neither `OPENAI_API_KEY` nor `CODEX_API_KEY` is set |
 | `ready` | Otherwise |
 
-The provider asks again after five minutes.
+The provider asks again after five minutes, and after a sign-in or sign-out.
+
+Signing in through the service runs `codex login --device-auth` as the account the service runs as: the step is a page to open and a code to enter there. See [Signing in](providers.md#signing-in).

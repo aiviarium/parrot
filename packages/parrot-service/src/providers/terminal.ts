@@ -76,6 +76,11 @@ export class TerminalProvider implements Provider {
     this.startMs = o.startMs ?? START_MS
   }
 
+  /** Forgets what the last probe found, so the next listing looks again. */
+  refresh() {
+    this.probed = undefined
+  }
+
   async info(): Promise<ProviderInfo> {
     if (!this.probed || Date.now() - this.probed.at > INFO_TTL_MS)
       this.probed = { at: Date.now(), info: this.probe() }
@@ -210,7 +215,8 @@ export class TerminalBinding implements Binding {
     this.turnOpen = true
     // A prompt can end the program, such as /exit: the action then never sees the screen it expects, so the
     // program's end is what the prompt did.
-    const gone = this.until((v) => v.exited, ACT_MS, "the agent to end")
+    const stop = new AbortController()
+    const gone = this.until((v) => v.exited, ACT_MS, "the agent to end", stop.signal)
     gone.catch(() => {})
     const acting = this.act(text.includes("\n") ? "submit-paste" : "submit", { text })
     acting.catch(() => {})
@@ -219,6 +225,9 @@ export class TerminalBinding implements Binding {
     } catch (e) {
       this.turnOpen = false
       throw e
+    } finally {
+      // The wait for the end must not outlive the action: its timer would hold the process for ACT_MS.
+      stop.abort()
     }
     this.changed()
   }
@@ -285,7 +294,7 @@ export class TerminalBinding implements Binding {
   }
 
   /** Resolves once the view satisfies the condition, or rejects at the deadline. */
-  private until(cond: (v: View) => boolean, ms: number, what: string): Promise<void> {
+  private until(cond: (v: View) => boolean, ms: number, what: string, cancel?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       const check = () => {
         if (!cond(this.view)) return
@@ -301,6 +310,10 @@ export class TerminalBinding implements Binding {
         this.waiters.delete(check)
       }
       this.waiters.add(check)
+      cancel?.addEventListener("abort", () => {
+        done()
+        resolve()
+      })
       check()
     })
   }

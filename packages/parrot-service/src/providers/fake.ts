@@ -38,6 +38,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
+import type { SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 
 export interface FakeOptions {
@@ -47,6 +48,16 @@ export interface FakeOptions {
   status?: ProviderStatus
   /** The features it reports. All of them by default. */
   features?: Feature[]
+  /** Starts signed out: its status is signedOut until the scripted sign-in flow has run. */
+  signedOut?: boolean
+}
+
+/** The scripted sign-in: a page to open with a code to enter there, then a code to paste back. */
+export const FAKE_SIGN_IN = {
+  url: "https://example.com/fake-agent/sign-in",
+  code: "FAKE-1234",
+  /** What the page shows and the person pastes back. Anything else fails the sign-in. */
+  paste: "fake-code",
 }
 
 const ALL: Feature[] = [
@@ -68,13 +79,37 @@ export class FakeProvider implements Provider {
   /** Every binding it started, the last one last, so a test can reach the CLI it runs. */
   readonly bindings: FakeBinding[] = []
 
-  constructor(readonly options: FakeOptions = {}) {}
+  private signedIn: boolean
+
+  constructor(readonly options: FakeOptions = {}) {
+    this.signedIn = !options.signedOut
+  }
+
+  async signIn(flow: SignInFlow, signal: AbortSignal) {
+    flow.show({
+      text: "Open the page and enter the code to sign in to the fake agent.",
+      url: FAKE_SIGN_IN.url,
+      code: FAKE_SIGN_IN.code,
+    })
+    const pasted = await flow.ask({
+      text: "Paste the code the page shows.",
+      url: FAKE_SIGN_IN.url,
+    })
+    signal.throwIfAborted()
+    if (pasted !== FAKE_SIGN_IN.paste) throw new Error("the code is not the one the page shows")
+    this.signedIn = true
+  }
+
+  async signOut() {
+    this.signedIn = false
+  }
 
   async info(): Promise<ProviderInfo> {
     return {
       id: this.id,
       label: "Fake agent",
-      status: this.options.status ?? "ready",
+      status: this.signedIn ? (this.options.status ?? "ready") : "signedOut",
+      ...(this.signedIn ? {} : { detail: "The fake agent is signed out: sign in through Providers.signIn" }),
       version: "1.0.0",
       features: [...(this.options.features ?? ALL)],
       models: [
