@@ -65,7 +65,7 @@ export interface Provider {
    * the flow, and resolves once the CLI is signed in. A failed sign-in rejects with what the CLI said, and the
    * signal aborts a sign-in a client cancelled. Only for CLIs whose login the service can drive.
    */
-  signIn?(flow: SignInFlow, signal: AbortSignal): Promise<void>
+  signIn?(flow: SignInFlow, signal: AbortSignal, method?: string): Promise<void>
   /** Signs the CLI out. Only with signIn. */
   signOut?(): Promise<void>
   /** Forgets what info() knew, so the next call finds out again, such as after a sign-in. */

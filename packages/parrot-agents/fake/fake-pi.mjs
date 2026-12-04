@@ -4,7 +4,10 @@
 // its session file where Pi does, under `$PI_CODING_AGENT_DIR/sessions/--<path>--/`, and opens an existing
 // one with the same id, as Pi does. It reads the MCP server from `$PI_CODING_AGENT_DIR/mcp.json`. A message
 // that steers a run is answered "Steered: <message>" at its next step. With FAKE_PI_NO_MODELS it has no
-// model it can use, as a Pi signed in to nothing. Plain Node (18+, no dependencies).
+// model it can use, as a Pi signed in to nothing. With FAKE_PI_NEEDS_AUTH it has none until `auth.json` in the
+// agent folder holds a provider: `auth login <provider> --no-browser` (only in a terminal, as the real one) signs
+// in to anthropic (a page, then a code to paste: `fake-code`) or openai-codex (a page and a code to enter there,
+// done after FAKE_PI_LOGIN_MS, 300), and `auth logout <provider>` removes it. Plain Node (18+, no dependencies).
 //
 //   [[text:Hello]]  [[slow:40]]  [[think:...]]  [[tool:notes_search {"query":"x"}]]  [[bash:echo hi]]
 //   [[edit:a.txt|old|new]]  [[confirm:Run the migration?]] (an extension's confirm dialog)
@@ -12,9 +15,10 @@
 //   [[sleep:2000]]  [[recall]]  [[settings]] (says the model and thinking level)  [[crash]]  [[fail:Overloaded]]
 import { execSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { createInterface } from "node:readline"
 
 const args = process.argv.slice(2)
 if (args.includes("--version")) {
@@ -26,9 +30,68 @@ const arg = (n) => {
   return i >= 0 ? args[i + 1] : undefined
 }
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent")
+const authFile = join(agentDir, "auth.json")
+const credentials = () => {
+  try {
+    return JSON.parse(readFileSync(authFile, "utf8"))
+  } catch {
+    return {}
+  }
+}
+const noModels = () =>
+  process.env.FAKE_PI_NO_MODELS || (process.env.FAKE_PI_NEEDS_AUTH && !Object.keys(credentials()).length)
+const saveCredential = (name, value) => {
+  mkdirSync(agentDir, { recursive: true })
+  const all = credentials()
+  if (value) all[name] = value
+  else delete all[name]
+  writeFileSync(authFile, JSON.stringify(all))
+}
+if (args[0] === "auth") {
+  const [, verb, name] = args
+  if (verb === "logout") {
+    saveCredential(name, undefined)
+    process.stdout.write(`Removed stored credentials for ${name}.\n`)
+  } else if (verb === "login") {
+    if (!process.stdin.isTTY) {
+      process.stderr.write(
+        '"pi auth login <provider> [--api-key] [--no-browser]" requires an interactive terminal\n',
+      )
+      process.exit(1)
+    }
+    if (name === "openai-codex") {
+      process.stdout.write(
+        "Select OpenAI Codex login method: Device code login (headless)\nOpen https://example.com/fake-pi/device and enter code: FAKE-12345\nWaiting for authentication...\n",
+      )
+      await new Promise((r) => setTimeout(r, Number(process.env.FAKE_PI_LOGIN_MS ?? 300)))
+      saveCredential(name, { type: "oauth" })
+      process.stdout.write("Logged in to OpenAI Codex\n")
+    } else if (name === "anthropic") {
+      process.stdout.write(
+        "Select Anthropic login method: Copy code login (headless)\nOpen this URL to sign in:\n  https://example.com/fake-pi/oauth/authorize?code=true\nComplete login in your browser, then copy the code Anthropic shows and paste it here.\n",
+      )
+      process.stdout.write("Paste the code Anthropic shows after you sign in: (code#state): ")
+      const line = await new Promise((resolve) => {
+        const rl = createInterface({ input: process.stdin })
+        rl.once("line", resolve)
+        rl.once("close", () => resolve(undefined))
+      })
+      if (line?.trim() !== "fake-code") {
+        process.stderr.write(`\nLogin failed: invalid code ${line?.trim()}\n`)
+        process.exit(1)
+      }
+      saveCredential(name, { type: "oauth" })
+      process.stdout.write("\nLogged in to Anthropic\n")
+    } else {
+      process.stderr.write(`Unknown provider "${name}".\n`)
+      process.exit(1)
+    }
+  }
+  process.exit(0)
+}
 const persist = !args.includes("--no-session")
 const sessionId = arg("--session-id") ?? randomUUID()
-let model = arg("--model") ?? (process.env.FAKE_PI_NO_MODELS ? "unknown/none" : "fake/fake-1")
+let model = arg("--model") ?? (noModels() ? "unknown/none" : "fake/fake-1")
 let thinking = arg("--thinking") ?? "off"
 const cwd = process.cwd()
 const dir = join(agentDir, "sessions", `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`)
@@ -321,7 +384,7 @@ const handlers = {
     ...(file ? { sessionFile: file } : {}),
     messageCount: said.length,
   }),
-  get_available_models: () => ({ models: process.env.FAKE_PI_NO_MODELS ? [] : MODELS }),
+  get_available_models: () => ({ models: noModels() ? [] : MODELS }),
   get_available_thinking_levels: () => ({ levels: ["off", "low", "medium", "high"] }),
   get_commands: () => ({
     commands: [

@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.1.0"
+export const VERSION = "1.2.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -67,6 +67,14 @@ export function agents(): Builder {
     O("argumentHint", T.string, "What it takes, such as [instructions]."),
     F("kind", commandKind, "Whether it is a command or a skill."),
   )
+  const signInMethod = b.struct(
+    74,
+    "SignInMethod",
+    "One way to sign in to a provider's CLI, such as one of Pi's model providers.",
+    F("id", T.string, "What to pass as SignInInput.method."),
+    F("label", T.string, "Its name for people."),
+    O("help", T.string, "A sentence on what signing in this way needs."),
+  )
   const provider = b.struct(
     69,
     "Provider",
@@ -87,6 +95,11 @@ export function agents(): Builder {
       "commands",
       list(command),
       "Its slash commands and skills, as far as it reports them before a session.",
+    ),
+    O(
+      "signInMethods",
+      list(signInMethod),
+      "The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way.",
     ),
   )
 
@@ -669,8 +682,13 @@ export function agents(): Builder {
   const signInInput = b.struct(
     70,
     "SignInInput",
-    "Which provider to sign in to.",
+    "Which provider to sign in to, and how.",
     F("provider", T.string, "The provider's id, as Providers.list names it."),
+    O(
+      "method",
+      T.string,
+      "The way to sign in, one of the provider's signInMethods. Required when the provider lists some, and failed_precondition when it names none the provider has.",
+    ),
   )
   const signInStep = b.struct(
     71,
@@ -826,7 +844,7 @@ export function agents(): Builder {
       "signIn",
       signInInput,
       stream(signInEvent),
-      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
+      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service, or the method is missing or unknown. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
       { level: "manage" },
     )
     .method(
@@ -834,7 +852,7 @@ export function agents(): Builder {
       "answerSignIn",
       signInAnswer,
       T.unit,
-      "Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open. Needs manage.",
+      "Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open, invalid_argument when the code is empty. Needs manage.",
       { level: "manage" },
     )
     .method(
@@ -842,7 +860,7 @@ export function agents(): Builder {
       "signOut",
       T.string,
       provider,
-      "Signs the CLI out, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
+      "Signs the CLI out, of everything it was signed in to through its signInMethods, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
       { level: "manage" },
     )
 

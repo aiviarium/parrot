@@ -1,7 +1,7 @@
 // Pi, in its RPC mode: `pi --mode rpc` speaking JSON lines on standard input and output, one process per
 // session. A session is a Pi session id, which Pi opens again in the same folder. Sessions started
 // elsewhere are read from Pi's session files under `~/.pi/agent/sessions`, or `$PI_CODING_AGENT_DIR`.
-import { readdir, stat } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { type PiOffer, PiProtocol } from "@aiviarium/parrot-agents/pi"
@@ -18,6 +18,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
+import { plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
 
@@ -35,6 +36,26 @@ const START_TIMEOUT_MS = 60_000
 const HEAD_BYTES = 256 * 1024
 /** The oldest version whose RPC mode the provider covers. */
 const OLDEST: [number, number, number] = [1, 5, 0]
+
+/**
+ * The model providers Pi signs in to with an account, which `pi auth login <provider> --no-browser` drives in a
+ * terminal: a page to open, and a code or a redirect address to paste back, or a code to enter on the page. Pi
+ * has more providers, most of them with an API key, and some that ask a question first; those are signed in to
+ * with `pi auth login <provider>` in a terminal.
+ */
+const SIGN_IN_METHODS = [
+  { id: "anthropic", label: "Anthropic (Claude)", help: "Open a page, and paste the code it shows" },
+  { id: "openai-codex", label: "OpenAI Codex (ChatGPT)", help: "Open a page, and enter a code there" },
+  { id: "openai", label: "OpenAI", help: "Open a page, and paste the address it sends the browser to" },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    help: "Open a page, and paste the address it sends the browser to",
+  },
+]
+
+/** The code a device sign-in has the person enter on the page. */
+const DEVICE_CODE = /\bcode:\s*([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\b/
 
 const FEATURES: Feature[] = [
   "steer",
@@ -82,6 +103,9 @@ export class PiProvider implements Provider {
     const base = await this.probed.info
     return {
       ...base,
+      ...(base.status === "missing" || base.status === "unsupported"
+        ? {}
+        : { signInMethods: SIGN_IN_METHODS }),
       models: this.offer.models ?? base.models,
       efforts: this.offer.efforts ?? base.efforts,
       commands: this.offer.commands ?? base.commands,
@@ -121,7 +145,8 @@ export class PiProvider implements Provider {
       return {
         ...info,
         status: "signedOut",
-        detail: "Pi has no model it can use: sign in to a provider in pi, or set an API key",
+        detail:
+          "Pi has no model it can use: sign in to a model provider through Providers.signIn, or run `pi auth login <provider>` as the account the service runs as, or set an API key",
       }
     return info
   }
@@ -140,6 +165,44 @@ export class PiProvider implements Provider {
       protocol.closed("done")
       await proc.stop(1_000)
     }
+  }
+
+  /** Runs `pi auth login <provider> --no-browser`, which refuses to run without a terminal. */
+  async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+    if (!method) throw new Error("no model provider to sign in to")
+    await runLogin({
+      command: [...this.command, "auth", "login", method, "--no-browser"],
+      env: this.env(),
+      flow,
+      signal,
+      terminal: true,
+      read: (out) => {
+        const text = plain(out)
+        const url = publicUrl(text)
+        const code = DEVICE_CODE.exec(text)?.[1]
+        // The CLI waits at a line that asks for what the page showed.
+        const last = text.trimEnd().split("\n").pop() ?? ""
+        const prompt = /\bpaste\b.*:(\s*\([^)]*\):?)?$/i.test(last)
+        return {
+          ...(url ? { url } : {}),
+          ...(code ? { code } : {}),
+          prompt,
+          complete: !!url && (prompt || !!code),
+        }
+      },
+      text: (r) =>
+        r.code
+          ? "Open the page and enter the code to sign in."
+          : "Open the page and sign in. Paste what it shows, a code or the address your browser is sent to, which may not load.",
+    })
+  }
+
+  /** Signs out of every model provider Pi holds credentials for: the names in its auth file, never what they hold. */
+  async signOut() {
+    const held = await readFile(join(this.agentDir, "auth.json"), "utf8")
+      .then((t) => Object.keys(JSON.parse(t) as Record<string, unknown>))
+      .catch(() => [] as string[])
+    for (const name of held) await runShort([...this.command, "auth", "logout", name], this.env())
   }
 
   async start(opts: StartOptions, sink: Sink): Promise<Binding> {

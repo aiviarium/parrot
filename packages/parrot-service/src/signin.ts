@@ -1,7 +1,7 @@
 // Signing in to an agent CLI outside any session: the CLI's own login command runs as the account the service
 // runs as, and what a person has to do is read from what it prints. The CLI keeps its own credentials, so the
 // service never sees a token.
-import { type ChildProcess, spawn } from "node:child_process"
+import { spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
 
 /** What a person has to do for a sign-in to go on. */
@@ -50,6 +50,82 @@ export interface LoginOptions {
   /** The text of the step. */
   text(r: Reading): string
   timeoutMs?: number
+  /**
+   * Run the command in a terminal of its own, for a CLI that refuses to sign in without one. What it writes is
+   * then what a terminal shows, and a code is typed to it as a person would.
+   */
+  terminal?: boolean
+  /** What to type when the output shows something, once each: a menu whose first choice is the one to take. */
+  keys?: { when: RegExp; send: string }[]
+}
+
+/** A running login command, in pipes or in a terminal. */
+interface Proc {
+  readonly done: () => boolean
+  write(text: string): void
+  kill(): void
+  onData(cb: (text: string) => void): void
+  onExit(cb: (code: number | null, signal: string | null) => void): void
+  onError(cb: (e: Error) => void): void
+}
+
+function inPipes(bin: string, args: string[], env: Record<string, string>): Proc {
+  const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "pipe"], detached: true })
+  // The typings of ChildProcess hide its EventEmitter methods from this TypeScript, though it is one.
+  const events = child as unknown as EventEmitter
+  child.stdin?.on("error", () => {})
+  return {
+    done: () => child.exitCode !== null || child.signalCode !== null,
+    write: (t) => void child.stdin?.write(t),
+    kill: () => {
+      try {
+        if (child.pid) process.kill(-child.pid, "SIGTERM")
+      } catch {
+        child.kill("SIGTERM")
+      }
+    },
+    onData: (cb) => {
+      child.stdout?.on("data", (b: Buffer) => cb(b.toString("utf8")))
+      child.stderr?.on("data", (b: Buffer) => cb(b.toString("utf8")))
+    },
+    onExit: (cb) => void events.once("exit", cb),
+    onError: (cb) => void events.once("error", cb),
+  }
+}
+
+function inTerminal(bin: string, args: string[], env: Record<string, string>): Proc {
+  const decoder = new TextDecoder()
+  const listeners: ((t: string) => void)[] = []
+  // A line the program writes is not wrapped by the terminal, however wide it is: long URLs stay whole.
+  const proc = Bun.spawn([bin, ...args], {
+    env,
+    terminal: {
+      cols: 500,
+      rows: 50,
+      data: (_t, d) => {
+        const text = decoder.decode(d, { stream: true })
+        for (const l of listeners) l(text)
+      },
+    },
+  })
+  return {
+    done: () => proc.exitCode !== null || proc.signalCode !== null,
+    write: (t) => void proc.terminal?.write(t),
+    kill: () => {
+      try {
+        process.kill(-proc.pid, "SIGTERM")
+      } catch {
+        proc.kill("SIGTERM")
+      }
+    },
+    onData: (cb) => void listeners.push(cb),
+    // Output that was written just before the end can still be on its way.
+    onExit: (cb) =>
+      void proc.exited.then((code) =>
+        setTimeout(() => cb(code, typeof proc.signalCode === "string" ? proc.signalCode : null), 50),
+      ),
+    onError: () => {},
+  }
 }
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape sequences a terminal program writes
@@ -58,6 +134,15 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u00
 /** The text of what a program wrote, without its colors and cursor movements. */
 export function plain(s: string): string {
   return s.replace(ANSI, "").replace(/\r(?!\n)/g, "\n")
+}
+
+/** The first web address that is not this machine's own, such as the one a CLI listens on for a redirect. */
+export function publicUrl(s: string): string | undefined {
+  for (const m of s.matchAll(/https?:\/\/[^\s"'<>]+/g)) {
+    const url = m[0].replace(/[.,;:)\]]+$/, "")
+    if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(url)) return url
+  }
+  return undefined
 }
 
 /** The first web address in the text, without the punctuation that follows it in a sentence. */
@@ -77,15 +162,16 @@ export function runLogin(o: LoginOptions): Promise<void> {
     const env = Object.fromEntries(
       Object.entries(o.env).filter((e): e is [string, string] => e[1] !== undefined),
     )
-    let child: ChildProcess
+    let proc: Proc
     try {
-      child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "pipe"], detached: true })
+      proc = (o.terminal ? inTerminal : inPipes)(bin, args, env)
     } catch (e) {
       return reject(e)
     }
     const answered = new Set<string>()
     let output = ""
     let shown = ""
+    let shownBase = ""
     let quiet: ReturnType<typeof setTimeout> | undefined
     let over = false
     const finish = (err?: Error) => {
@@ -94,7 +180,7 @@ export function runLogin(o: LoginOptions): Promise<void> {
       clearTimeout(quiet)
       clearTimeout(limit)
       o.signal.removeEventListener("abort", onAbort)
-      if (child.exitCode === null && child.signalCode === null) kill(child)
+      if (!proc.done()) proc.kill()
       if (err) reject(err)
       else resolve()
     }
@@ -117,7 +203,7 @@ export function runLogin(o: LoginOptions): Promise<void> {
           .ask(step)
           .then((code) => {
             if (code) answered.add(code)
-            if (!over) child.stdin?.write(`${code}\n`)
+            if (!over) proc.write(o.terminal ? `${code}\r` : `${code}\n`)
           })
           .catch(() => {})
       } else o.flow.show(step)
@@ -127,26 +213,31 @@ export function runLogin(o: LoginOptions): Promise<void> {
       if (!r.url && !r.code && !r.prompt) return
       clearTimeout(quiet)
       const key = JSON.stringify([r.url, r.code, !!r.prompt])
-      if (key === shown) return
+      const base = JSON.stringify([r.url, r.code])
+      // What was shown stays shown: the page is not shown again because the CLI goes on, say once a code was typed.
+      if (key === shown || (!r.prompt && base === shownBase)) return
       const emit = () => {
         if (over || key === shown) return
         shown = key
+        shownBase = base
         show(r)
       }
       if (r.complete) emit()
       else quiet = setTimeout(emit, QUIET_MS)
     }
-    const take = (b: Buffer) => {
-      output = (output + b.toString("utf8")).slice(-KEPT)
+    const keys = [...(o.keys ?? [])]
+    const take = (text: string) => {
+      output = (output + text).slice(-KEPT)
+      for (const k of [...keys]) {
+        if (!k.when.test(plain(output))) continue
+        keys.splice(keys.indexOf(k), 1)
+        proc.write(k.send)
+      }
       look()
     }
-    child.stdout?.on("data", take)
-    child.stderr?.on("data", take)
-    child.stdin?.on("error", () => {})
-    // The typings of ChildProcess hide its EventEmitter methods from this TypeScript, though it is one.
-    const events = child as unknown as EventEmitter
-    events.once("error", (e: Error) => finish(e))
-    events.once("exit", (code: number | null, signal: string | null) => {
+    proc.onData(take)
+    proc.onError((e) => finish(e))
+    proc.onExit((code, signal) => {
       if (code === 0) return finish()
       // A CLI may echo a refused code back, and a code is as good as a key: it is not told.
       let said = plain(output).trim().split("\n").slice(-3).join(" ")
@@ -182,12 +273,4 @@ export function runShort(
         : e
     })
     .finally(() => clearTimeout(timer))
-}
-
-function kill(child: ChildProcess) {
-  try {
-    if (child.pid) process.kill(-child.pid, "SIGTERM")
-  } catch {
-    child.kill("SIGTERM")
-  }
 }

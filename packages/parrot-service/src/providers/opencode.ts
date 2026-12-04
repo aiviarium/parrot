@@ -22,6 +22,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
+import { plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { older, versionOf, within } from "./records"
 
 export interface OpencodeOptions {
@@ -161,6 +162,29 @@ class Server {
   }
 }
 
+/**
+ * The sign-ins that `opencode auth login <integration> --method <method>` runs with no terminal of a person's:
+ * a code to enter on a page. Its other methods take an API key, or a form, and are done with the CLI in a terminal.
+ */
+const SIGN_IN_METHODS = [
+  {
+    id: "openai/chatgpt-headless",
+    label: "OpenAI, with ChatGPT",
+    help: "Open a page, and enter a code there",
+    integration: "openai",
+    method: "chatgpt-headless",
+  },
+  {
+    id: "github-copilot/device",
+    label: "GitHub Copilot, on github.com",
+    help: "Open a page, and enter a code there",
+    integration: "github-copilot",
+    method: "device",
+    // The CLI first asks where GitHub is; its first choice is github.com.
+    keys: [{ when: /Select GitHub deployment type/, send: "\r" }],
+  },
+]
+
 export class OpencodeProvider implements Provider {
   readonly id = "opencode"
   private probed: { at: number; info: Promise<ProviderInfo> } | undefined
@@ -186,9 +210,57 @@ export class OpencodeProvider implements Provider {
     const base = await this.probed.info
     return {
       ...base,
+      ...(base.status === "missing" || base.status === "unsupported"
+        ? {}
+        : { signInMethods: SIGN_IN_METHODS.map(({ id, label, help }) => ({ id, label, help })) }),
       models: this.offer.models ?? base.models,
       commands: this.offer.commands ?? base.commands,
     }
+  }
+
+  /** Runs `opencode auth login <integration> --method <method>`, which prints a code to enter on a page. */
+  async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+    const how = SIGN_IN_METHODS.find((m) => m.id === method)
+    if (!how) throw new Error(`no way to sign in called ${method}`)
+    await runLogin({
+      command: [...this.command, "auth", "login", how.integration, "--method", how.method, "--standalone"],
+      env: this.env(),
+      flow,
+      signal,
+      // Its menus are drawn for a terminal, and it takes no key or form that is not typed to one.
+      terminal: true,
+      ...(how.keys ? { keys: how.keys } : {}),
+      read: (out) => {
+        const text = plain(out)
+        const url = publicUrl(text)
+        const code = /enter code:\s*([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\b/i.exec(text)?.[1]
+        return { ...(url ? { url } : {}), ...(code ? { code } : {}), complete: !!url && !!code }
+      },
+      text: () => "Open the page and enter the code to sign in.",
+    })
+  }
+
+  /** Removes every credential opencode stores, as `opencode auth list` names them, never what they hold. */
+  async signOut() {
+    const listed = await probe(
+      [...this.command, "auth", "list", "--format", "json", "--standalone"],
+      this.env(),
+    )
+    if ("error" in listed || listed.code !== 0)
+      throw new Error(
+        "opencode auth list failed: sign out with `opencode auth logout` as the account the service runs as",
+      )
+    const stored = JSON.parse(listed.stdout) as {
+      id: string
+      connections?: { type: string; id: string }[]
+    }[]
+    for (const integration of stored)
+      for (const c of integration.connections ?? [])
+        if (c.type === "credential")
+          await runShort(
+            [...this.command, "auth", "logout", integration.id, c.id, "--standalone"],
+            this.env(),
+          )
   }
 
   /** Reads the models and commands a server offers. */

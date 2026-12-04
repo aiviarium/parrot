@@ -8,6 +8,11 @@
 //   [[text:Hello]]  [[think:...]]  [[tool:read {"filePath":"a.txt"}]]  [[bash:echo hi]] (asks first)
 //   [[subagent:Look around]]  [[hold]] (waits until steered or interrupted)  [[settings]] (says the model)
 //   [[recall]]  [[fail:Overloaded]]
+//
+// `auth login <integration> --method <method>` (only in a terminal, as the real one) signs in the way the
+// real one does it for openai/chatgpt-headless and github-copilot/device: a code to enter on a page, done after
+// FAKE_OPENCODE_LOGIN_MS (300). The credentials are kept in FAKE_OPENCODE_HOME. `auth list --format json` and
+// `auth logout <integration> <credential>` list and remove them.
 import { execSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
@@ -27,6 +32,63 @@ const home = process.env.FAKE_OPENCODE_HOME ?? join(tmpdir(), "fake-opencode")
 const password = process.env.OPENCODE_PASSWORD ?? ""
 const directory = process.cwd()
 mkdirSync(home, { recursive: true })
+
+if (args[0] === "auth") {
+  const file = join(home, "credentials.list")
+  const stored = () => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8"))
+    } catch {
+      return []
+    }
+  }
+  const [, verb, integration] = args
+  if (verb === "list") {
+    const byIntegration = new Map()
+    for (const c of stored()) {
+      const l = byIntegration.get(c.integration) ?? []
+      l.push({ type: "credential", id: c.id, label: c.integration, method: c.method })
+      byIntegration.set(c.integration, l)
+    }
+    process.stdout.write(
+      `${JSON.stringify([...byIntegration].map(([id, connections]) => ({ id, name: id, connections })))}\n`,
+    )
+  } else if (verb === "logout") {
+    writeFileSync(
+      file,
+      JSON.stringify(stored().filter((c) => !(c.integration === integration && c.id === args[3]))),
+    )
+    process.stdout.write(`Removed account from ${integration}\n`)
+  } else if (verb === "login") {
+    if (!process.stdin.isTTY) {
+      process.stdout.write("API key input requires an interactive terminal\n")
+      process.exit(1)
+    }
+    const method = flag("--method")
+    const wait = () => new Promise((r) => setTimeout(r, Number(process.env.FAKE_OPENCODE_LOGIN_MS ?? 300)))
+    process.stdout.write("┌  Connect an integration\n│\n")
+    if (integration === "github-copilot" && method === "device") {
+      process.stdout.write(
+        "◆  Select GitHub deployment type\n│  ● GitHub.com (Public)\n│  ○ GitHub Enterprise\n└\n",
+      )
+      await new Promise((r) => process.stdin.once("data", r))
+      process.stdout.write("◇  Select GitHub deployment type\n│  GitHub.com\n│\n")
+    } else if (!(integration === "openai" && method === "chatgpt-headless")) {
+      process.stdout.write(`■  Authentication method not found: ${method}. Available: chatgpt-headless\n`)
+      process.exit(1)
+    }
+    process.stdout.write(
+      `◇  Authorization started\n│\n●  Enter code: FAKE-12345\n│\n●  https://example.com/fake-opencode/device\n│\n◇  Waiting for authorization...\n`,
+    )
+    await wait()
+    writeFileSync(
+      file,
+      JSON.stringify([...stored(), { integration, method, id: `cred_${stored().length + 1}` }]),
+    )
+    process.stdout.write(`│\n◇  Connected to ${integration}\n│\n└  Done\n`)
+  }
+  process.exit(0)
+}
 
 const load = (id) => {
   try {

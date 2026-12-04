@@ -2,7 +2,7 @@
 // (a page and a code to enter, a code to paste back, the provider's new status, sign-out), and the Claude Code and
 // Codex drivers run the same flow against the fake CLIs, which sign in and out in a state file.
 import { describe, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { AgentsClient, type SignInEvent } from "@aiviarium/parrot-api"
 import { MetaKeys, memPair, Session } from "@aiviarium/sparrow"
@@ -10,6 +10,8 @@ import type { ParrotError } from "../src/errors"
 import { ClaudeProvider } from "../src/providers/claude"
 import { CodexProvider } from "../src/providers/codex"
 import { FAKE_SIGN_IN } from "../src/providers/fake"
+import { OpencodeProvider } from "../src/providers/opencode"
+import { PiProvider } from "../src/providers/pi"
 import { serveConn } from "../src/serve"
 import { folder, runtimeWith, setup, within } from "./helpers"
 
@@ -246,5 +248,155 @@ describe("signing in to Codex", () => {
     expect(await flow.next()).toMatchObject({ variant: "finished", value: { id: "codex", status: "ready" } })
     expect(existsSync(state)).toBe(true)
     expect(await runtime.signOut("codex")).toMatchObject({ status: "signedOut" })
+  })
+})
+
+const FAKE_PI = join(import.meta.dir, "../../parrot-agents/fake/fake-pi.mjs")
+const FAKE_OPENCODE = join(import.meta.dir, "../../parrot-agents/fake/fake-opencode.mjs")
+
+const signIn = (
+  runtime: {
+    signIn: (i: { provider: string; method?: string }, s: AbortSignal) => AsyncIterable<SignInEvent>
+  },
+  provider: string,
+  method?: string,
+) => new Flow(runtime.signIn({ provider, ...(method ? { method } : {}) }, new AbortController().signal))
+
+describe("the ways to sign in", () => {
+  test("a provider that lists some takes one of them, and one that lists none takes none", async () => {
+    const agentDir = folder()
+    const { runtime } = runtimeWith([
+      new PiProvider({ command: [process.execPath, FAKE_PI], agentDir, env: { FAKE_PI_NEEDS_AUTH: "1" } }),
+      new ClaudeProvider({
+        command: [process.execPath, FAKE_CLAUDE],
+        configDir: folder(),
+        env: { FAKE_CLAUDE_HOME: folder() },
+      }),
+    ])
+    const [pi, claude] = await runtime.listProviders()
+    expect(pi!.signInMethods!.map((m) => m.id)).toEqual(["anthropic", "openai-codex", "openai", "openrouter"])
+    expect(pi!.signInMethods![0]).toMatchObject({ label: "Anthropic (Claude)" })
+    expect(claude!.signInMethods).toBeUndefined()
+
+    const none = await signIn(runtime, "pi")
+      .next()
+      .catch((e: ParrotError) => e)
+    expect(none).toMatchObject({ code: "failed_precondition" })
+    expect((none as Error).message).toContain("anthropic, openai-codex, openai, openrouter")
+    const unknown = await signIn(runtime, "pi", "nope")
+      .next()
+      .catch((e: ParrotError) => e)
+    expect(unknown).toMatchObject({ code: "failed_precondition" })
+    const extra = await signIn(runtime, "claude", "anthropic")
+      .next()
+      .catch((e: ParrotError) => e)
+    expect(extra).toMatchObject({ code: "failed_precondition" })
+    expect((extra as Error).message).toContain("no sign-in method anthropic")
+  })
+
+  test("an empty code is refused", async () => {
+    const { runtime } = setup({ fake: { signedOut: true } })
+    const flow = signIn(runtime, "fake")
+    await flow.step()
+    const paste = await flow.step()
+    expect(await code(runtime.answerSignIn({ provider: "fake", step: paste.id, code: " \n" }))).toBe(
+      "invalid_argument",
+    )
+    // The step still waits for a code.
+    await runtime.answerSignIn({ provider: "fake", step: paste.id, code: FAKE_SIGN_IN.paste })
+    expect(await flow.next()).toMatchObject({ variant: "finished" })
+  })
+})
+
+describe("signing in to Pi", () => {
+  function pi() {
+    const agentDir = folder()
+    const provider = new PiProvider({
+      command: [process.execPath, FAKE_PI],
+      agentDir,
+      env: { FAKE_PI_NEEDS_AUTH: "1", FAKE_PI_LOGIN_MS: "100" },
+    })
+    return { agentDir, ...runtimeWith([provider]) }
+  }
+
+  test("to Anthropic: the page, a pasted code on the terminal's input, and Pi has models after", async () => {
+    const { runtime, agentDir } = pi()
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
+    expect((await runtime.listProviders())[0]!.detail).toContain("pi auth login <provider>")
+    const flow = signIn(runtime, "pi", "anthropic")
+    const step = await flow.step()
+    expect(step.expectsCode).toBe(true)
+    expect(step.auth.url).toBe("https://example.com/fake-pi/oauth/authorize?code=true")
+    await runtime.answerSignIn({ provider: "pi", step: step.id, code: "fake-code" })
+    expect(await flow.next()).toMatchObject({ variant: "finished", value: { id: "pi", status: "ready" } })
+    expect(Object.keys(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")))).toEqual(["anthropic"])
+  })
+
+  test("a refused code fails the sign-in, with the code the terminal echoed redacted", async () => {
+    const { runtime } = pi()
+    const flow = signIn(runtime, "pi", "anthropic")
+    const step = await flow.step()
+    await runtime.answerSignIn({ provider: "pi", step: step.id, code: "wrong-secret-code" })
+    const e = (await flow.next().catch((x: ParrotError) => x)) as ParrotError
+    expect(e.code).toBe("failed_precondition")
+    expect(e.message).toContain("Login failed: invalid code [code]")
+    expect(e.message).not.toContain("wrong-secret-code")
+  })
+
+  test("to OpenAI Codex: the page and the code to enter there", async () => {
+    const { runtime } = pi()
+    const flow = signIn(runtime, "pi", "openai-codex")
+    const step = await flow.step()
+    expect(step.expectsCode).toBe(false)
+    expect(step.auth).toMatchObject({ url: "https://example.com/fake-pi/device", code: "FAKE-12345" })
+    expect(await flow.next()).toMatchObject({ variant: "finished", value: { status: "ready" } })
+  })
+
+  test("signing out removes every model provider Pi holds", async () => {
+    const { runtime, agentDir } = pi()
+    const flow = signIn(runtime, "pi", "openai-codex")
+    await flow.step()
+    await flow.next()
+    expect(await runtime.signOut("pi")).toMatchObject({ status: "signedOut" })
+    expect(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))).toEqual({})
+  })
+})
+
+describe("signing in to opencode", () => {
+  function opencode() {
+    const home = folder()
+    const provider = new OpencodeProvider({
+      command: [process.execPath, FAKE_OPENCODE],
+      env: { FAKE_OPENCODE_HOME: home, FAKE_OPENCODE_LOGIN_MS: "100" },
+    })
+    return { home, ...runtimeWith([provider]) }
+  }
+  const stored = (home: string) =>
+    JSON.parse(readFileSync(join(home, "credentials.list"), "utf8")) as unknown[]
+
+  test("lists the ways that work without a terminal of one's own", async () => {
+    const [p] = await opencode().runtime.listProviders()
+    expect(p!.signInMethods!.map((m) => m.id)).toEqual(["openai/chatgpt-headless", "github-copilot/device"])
+  })
+
+  test("with ChatGPT: the page and the code to enter there; signing out removes it", async () => {
+    const { runtime, home } = opencode()
+    const flow = signIn(runtime, "opencode", "openai/chatgpt-headless")
+    const step = await flow.step()
+    expect(step.expectsCode).toBe(false)
+    expect(step.auth).toMatchObject({ url: "https://example.com/fake-opencode/device", code: "FAKE-12345" })
+    expect(await flow.next()).toMatchObject({ variant: "finished", value: { id: "opencode" } })
+    expect(stored(home)).toHaveLength(1)
+    await runtime.signOut("opencode")
+    expect(stored(home)).toEqual([])
+  })
+
+  test("with GitHub Copilot: takes the menu's first choice, then shows the code", async () => {
+    const { runtime, home } = opencode()
+    const flow = signIn(runtime, "opencode", "github-copilot/device")
+    const step = await flow.step()
+    expect(step.auth.code).toBe("FAKE-12345")
+    expect(await flow.next()).toMatchObject({ variant: "finished" })
+    expect(stored(home)).toMatchObject([{ integration: "github-copilot", method: "device" }])
   })
 })
