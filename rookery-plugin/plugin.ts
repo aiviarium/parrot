@@ -1,7 +1,17 @@
 // Parrot on a Rookery host: installs the Parrot service at the commit the admin accepted for this plugin's
 // source, and has rookeryd keep it running as the agent account, with its facet published under the host's node
 // as host.<id>.svc.parrot.service.parrot.
-import { definePlugin, feature, t, ui } from "@rookery/sdk"
+import { definePlugin, feature, type Migrate, t, ui } from "@rookery/sdk"
+
+// Fields earlier versions had and this one dropped: the service's ref and terminals (it follows the plugin's source,
+// 0.9.0), and the agents' API keys (now a way to sign in, not a setting). A profile from before keeps the rest.
+const dropped: Record<string, string[]> = {
+  service: ["ref", "terminals"],
+  agents: ["anthropic_api_key", "openai_api_key", "gemini_api_key"],
+}
+
+export const migrate: Migrate = (feature, _from, config) =>
+  Object.fromEntries(Object.entries(config).filter(([k]) => !dropped[feature]?.includes(k)))
 
 export default definePlugin({
   features: [
