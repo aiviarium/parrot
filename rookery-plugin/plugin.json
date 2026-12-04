@@ -2,7 +2,7 @@
   "$schema": "../deps/rookery/platform/api/plugindef/plugin.schema.json",
   "id": "parrot",
   "name": "Parrot",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Coding agents on a host as one Sparrow service: the Parrot service, kept running beside the agent CLIs.",
   "license": "MIT OR Apache-2.0",
   "requires": {
