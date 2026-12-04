@@ -23,6 +23,7 @@ exceptions:
   - Rookery
   - Sparrow
   - Crow
+  - opencode
   - UIs
   - parrot-api
   - parrot-service

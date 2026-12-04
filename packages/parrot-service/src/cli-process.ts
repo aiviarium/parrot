@@ -2,10 +2,8 @@
 // process group of its own, so stopping it also stops what it started, such as a shell command of a tool.
 import { type ChildProcess, spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
-import { createInterface } from "node:readline"
 
-// The typings of ChildProcess and readline's Interface hide their EventEmitter methods from this
-// TypeScript, though both are emitters.
+// The typings of ChildProcess hide its EventEmitter methods from this TypeScript, though it is one.
 const emitter = (x: object) => x as EventEmitter
 
 /** How much of the CLI's standard error is kept, to say why it ended. */
@@ -52,7 +50,14 @@ export class CliProcess {
       detached: true,
     })
     const p = new CliProcess(child)
-    emitter(createInterface({ input: child.stdout! })).on("line", o.onLine)
+    // Lines end at LF alone: readline would also split at U+2028 and U+2029, which JSON strings may hold.
+    const decoder = new TextDecoder()
+    let partial = ""
+    child.stdout!.on("data", (b: Buffer) => {
+      const lines = (partial + decoder.decode(b, { stream: true })).split("\n")
+      partial = lines.pop() ?? ""
+      for (const l of lines) o.onLine(l.endsWith("\r") ? l.slice(0, -1) : l)
+    })
     // A write to a CLI that already exited is reported by its exit, not here.
     child.stdin!.on("error", () => {})
     return new Promise((resolve, reject) => {
@@ -72,12 +77,13 @@ export class CliProcess {
 
   /**
    * Ends the CLI: closes its input, which a CLI in stream mode takes as the end, then terminates its
-   * process group if it is still there after the grace period, and kills it after as long again.
+   * process group if it is still there after the grace period, and kills it after as long again. A server,
+   * which reads no input, is terminated at once.
    */
-  async stop(graceMs = 3_000): Promise<CliExit> {
+  async stop(graceMs = 3_000, server = false): Promise<CliExit> {
     if (this.done) return this.exited
     this.child.stdin?.end()
-    if (await this.within(graceMs)) return this.exited
+    if (!server && (await this.within(graceMs))) return this.exited
     this.signal("SIGTERM")
     if (await this.within(graceMs)) return this.exited
     this.signal("SIGKILL")

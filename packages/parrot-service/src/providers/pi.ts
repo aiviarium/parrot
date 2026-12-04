@@ -1,0 +1,288 @@
+// Pi, in its RPC mode: `pi --mode rpc` speaking JSON lines on standard input and output, one process per
+// session. A session is a Pi session id, which Pi opens again in the same folder. Sessions started
+// elsewhere are read from Pi's session files under `~/.pi/agent/sessions`, or `$PI_CODING_AGENT_DIR`.
+import { readdir, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { type PiOffer, PiProtocol } from "@aiviarium/parrot-agents/pi"
+import { PiTranscript } from "@aiviarium/parrot-agents/pi-transcript"
+import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { CliProcess, probe } from "../cli-process"
+import type {
+  Binding,
+  PromptPayload,
+  Provider,
+  ProviderInfo,
+  Recorded,
+  Settings,
+  Sink,
+  StartOptions,
+} from "../provider"
+import { LineTail } from "../tail"
+import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
+
+export interface PiOptions {
+  /** The command that runs Pi. `pi` on the PATH by default. */
+  command?: string[]
+  /** Pi's agent folder. `$PI_CODING_AGENT_DIR`, or `~/.pi/agent`. */
+  agentDir?: string
+  /** Variables added to the CLI's environment. */
+  env?: Record<string, string>
+}
+
+const PROBE_TTL_MS = 5 * 60_000
+const START_TIMEOUT_MS = 60_000
+const HEAD_BYTES = 256 * 1024
+/** The oldest version whose RPC mode the provider covers. */
+const OLDEST: [number, number, number] = [1, 5, 0]
+
+const FEATURES: Feature[] = [
+  "steer",
+  "interrupt",
+  "resume",
+  "attach",
+  "follow",
+  "images",
+  "files",
+  "liveModel",
+  "liveEffort",
+  "usage",
+]
+
+export class PiProvider implements Provider {
+  readonly id = "pi"
+  private probed: { at: number; info: Promise<ProviderInfo> } | undefined
+  private offer: { models?: Choice[]; efforts?: Choice[]; commands?: Command[] } = {}
+  readonly command: string[]
+  readonly agentDir: string
+
+  constructor(private readonly o: PiOptions = {}) {
+    this.command = o.command ?? ["pi"]
+    this.agentDir = o.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent")
+  }
+
+  env(): Record<string, string | undefined> {
+    return { ...process.env, ...this.o.env, PI_CODING_AGENT_DIR: this.agentDir }
+  }
+
+  learn(o: PiOffer) {
+    if (o.models) this.offer.models = o.models
+    if (o.efforts?.length) this.offer.efforts = o.efforts
+    if (o.commands) this.offer.commands = o.commands
+  }
+
+  async info(): Promise<ProviderInfo> {
+    if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
+      this.probed = { at: Date.now(), info: this.probe() }
+    const base = await this.probed.info
+    return {
+      ...base,
+      models: this.offer.models ?? base.models,
+      efforts: this.offer.efforts ?? base.efforts,
+      commands: this.offer.commands ?? base.commands,
+    }
+  }
+
+  private async probe(): Promise<ProviderInfo> {
+    const info: ProviderInfo = {
+      id: this.id,
+      label: "Pi",
+      status: "ready",
+      features: FEATURES,
+      models: [],
+      efforts: [],
+      modes: [],
+      commands: [],
+    }
+    const env = this.env()
+    const v = await probe([...this.command, "--version"], env)
+    if ("error" in v || v.code !== 0)
+      return {
+        ...info,
+        status: "missing",
+        detail: `${this.command[0]} --version failed: install Pi, or put it on the PATH`,
+      }
+    const { version, parts } = versionOf(v.stdout)
+    if (version) info.version = version
+    if (older(parts, OLDEST))
+      return {
+        ...info,
+        status: "unsupported",
+        detail: `Pi ${version} is older than ${OLDEST.join(".")}, whose RPC mode the provider needs`,
+      }
+    // Pi signs in per model provider: it can work when it lists a model it may use.
+    const offer = await this.ask().catch(() => undefined)
+    if (offer && !offer.models?.length)
+      return {
+        ...info,
+        status: "signedOut",
+        detail: "Pi has no model it can use: sign in to a provider in pi, or set an API key",
+      }
+    return info
+  }
+
+  /** Asks a Pi that keeps no session which models and thinking levels it offers. */
+  private async ask(): Promise<PiOffer> {
+    const protocol = new PiProtocol(QUIET, (l) => proc.write(l), { onOffer: (o) => this.learn(o) })
+    const proc = await CliProcess.start([...this.command, "--mode", "rpc", "--no-session"], {
+      cwd: homedir(),
+      env: this.env(),
+      onLine: (l) => protocol.line(l),
+    })
+    try {
+      return await withTimeout(protocol.offer(), 15_000, "Pi did not list its models")
+    } finally {
+      protocol.closed("done")
+      await proc.stop(1_000)
+    }
+  }
+
+  async start(opts: StartOptions, sink: Sink): Promise<Binding> {
+    const b = new PiBinding(this, opts, sink)
+    await b.spawn()
+    return b
+  }
+
+  async discover(q: { under?: string; limit?: number }): Promise<Recorded[]> {
+    const root = join(this.agentDir, "sessions")
+    const files: { path: string; at: Date }[] = []
+    for (const d of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+      if (!d.isDirectory()) continue
+      for (const name of await readdir(join(root, d.name)).catch(() => [] as string[])) {
+        if (!name.endsWith(".jsonl")) continue
+        const p = join(root, d.name, name)
+        const st = await stat(p).catch(() => undefined)
+        if (st) files.push({ path: p, at: st.mtime })
+      }
+    }
+    files.sort((a, b) => b.at.getTime() - a.at.getTime())
+    const limit = q.limit ?? 50
+    const out: Recorded[] = []
+    for (const f of files) {
+      if (out.length >= limit) break
+      const reader = new PiTranscript(QUIET)
+      for (const l of await headLines(f.path, HEAD_BYTES)) reader.line(l)
+      const { sessionId, cwd, title } = reader.meta
+      if (!sessionId || !cwd || !title) continue
+      if (q.under && !within(cwd, q.under)) continue
+      out.push({ native: { id: sessionId, path: f.path }, cwd, title, updatedAt: f.at })
+    }
+    return out
+  }
+
+  async open(native: NativeRef, sink: Sink, o: { follow: boolean; signal: AbortSignal }): Promise<Recorded> {
+    const path = native.path ?? (await this.find(native.id))
+    if (!path) throw new Error(`no session file of ${native.id} under ${join(this.agentDir, "sessions")}`)
+    const reader = new PiTranscript(sink)
+    const tail = new LineTail(path, (l) => reader.line(l))
+    await tail.read()
+    if (!reader.meta.cwd) throw new Error(`${path} is not a Pi session file`)
+    if (o.follow) tail.follow(o.signal)
+    return {
+      native: { id: native.id, path },
+      cwd: reader.meta.cwd,
+      title: reader.meta.title ?? "",
+      updatedAt: (await stat(path)).mtime,
+    }
+  }
+
+  private async find(id: string): Promise<string | undefined> {
+    const root = join(this.agentDir, "sessions")
+    for (const d of await readdir(root).catch(() => [] as string[]))
+      for (const name of await readdir(join(root, d)).catch(() => [] as string[]))
+        if (name.endsWith(`_${id}.jsonl`)) return join(root, d, name)
+    return undefined
+  }
+}
+
+/** One `pi --mode rpc` for a session. */
+export class PiBinding implements Binding {
+  private proc: CliProcess | undefined
+  private protocol: PiProtocol | undefined
+  private closing = false
+  private starting = false
+
+  constructor(
+    private readonly provider: PiProvider,
+    private readonly opts: StartOptions,
+    private readonly sink: Sink,
+  ) {}
+
+  async spawn() {
+    this.starting = true
+    try {
+      const protocol = new PiProtocol(this.sink, (l) => this.proc?.write(l), {
+        onOffer: (o) => this.provider.learn(o),
+      })
+      this.protocol = protocol
+      const args = [
+        "--mode",
+        "rpc",
+        "--session-id",
+        this.opts.resume?.id ?? crypto.randomUUID(),
+        ...(this.opts.model ? ["--model", this.opts.model] : []),
+        ...(this.opts.effort ? ["--thinking", this.opts.effort] : []),
+      ]
+      let proc: CliProcess
+      try {
+        proc = await CliProcess.start([...this.provider.command, ...args], {
+          cwd: this.opts.cwd,
+          env: this.provider.env(),
+          onLine: (l) => protocol.line(l),
+        })
+      } catch (e) {
+        throw new Error(`cannot start ${this.provider.command[0]}: ${(e as Error).message}`)
+      }
+      this.proc = proc
+      const exited = proc.exited.then((x) => {
+        protocol.closed(`Pi exited${x.stderr ? `: ${x.stderr}` : ""}`)
+        return x
+      })
+      void exited.then((x) => this.exited(proc, x.code, x.stderr))
+      try {
+        await withTimeout(protocol.open(), START_TIMEOUT_MS, "Pi did not answer")
+      } catch (e) {
+        await proc.stop(500)
+        const x = await exited
+        throw new Error(x.stderr.split("\n").at(-1) || (e as Error).message)
+      }
+    } finally {
+      this.starting = false
+    }
+  }
+
+  async send(prompt: PromptPayload) {
+    await this.protocol!.prompt(prompt)
+  }
+
+  async steer(prompt: PromptPayload) {
+    if (await this.protocol!.steer(prompt)) return
+    // The turn ended while the prompt was on its way: it gets a turn of its own.
+    this.sink.turnStarted()
+    await this.protocol!.prompt(prompt)
+  }
+
+  async interrupt() {
+    await this.protocol!.abort()
+  }
+
+  async answer(request: string, answer: Answer) {
+    if (!this.protocol!.answer(request, answer)) throw new Error(`Pi has no open dialog ${request}`)
+  }
+
+  async configure(s: Settings) {
+    if (s.model) await this.protocol!.setModel(s.model)
+    if (s.effort) await this.protocol!.setThinking(s.effort)
+  }
+
+  async close() {
+    this.closing = true
+    await this.proc?.stop()
+  }
+
+  private exited(proc: CliProcess, code: number | null, stderr: string) {
+    if (proc !== this.proc || this.starting) return
+    if (this.closing) this.sink.exited()
+    else this.sink.exited(code === 0 ? undefined : stderr || `Pi exited with code ${code}`)
+  }
+}

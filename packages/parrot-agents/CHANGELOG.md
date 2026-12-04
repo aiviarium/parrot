@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The Pi translator reports to a `Sink`, with stable item ids, and `./pi-transcript` reads Pi's session files.
+- `./opencode` translates opencode's v2 server events and message history onto a `Sink`, and `fake/fake-opencode.mjs` stands in for `opencode serve`.
+- The fake Pi keeps session files where Pi does, answers a steer in the same run, and has `[[hold]]`, `[[edit]]`, `[[input]]` and `[[settings]]`.
+
 - The Codex translator and rollout reader report to a `Sink` as well. Commands, file changes (with renames), MCP and dynamic tool calls, web searches, plans and compactions get their own item kinds, and requests keep Codex's question ids.
 - The fake Codex writes rollouts in the real one's shape, resumes threads from them, and has `[[hold]]` and `[[settings]]`.
 

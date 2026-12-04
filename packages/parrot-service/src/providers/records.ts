@@ -1,5 +1,5 @@
-// What the providers share for reading the session records their CLIs keep: the start of a file, a sink
-// that drops everything, and folder containment.
+// What the providers share: reading the start of a record, a sink that drops everything, folder
+// containment, versions and deadlines.
 import { open as openFile } from "node:fs/promises"
 import type { Sink } from "../provider"
 
@@ -52,4 +52,15 @@ export function versionOf(text: string): { version?: string; parts: [number, num
 export function older(a: [number, number, number], b: [number, number, number]) {
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! < b[i]!
   return false
+}
+
+/** The promise, or a rejection saying what did not happen when it takes longer than ms. */
+export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let t: ReturnType<typeof setTimeout>
+  return Promise.race([
+    p.finally(() => clearTimeout(t)),
+    new Promise<never>((_, reject) => {
+      t = setTimeout(() => reject(new Error(`${what} in ${ms} ms`)), ms)
+    }),
+  ])
 }
