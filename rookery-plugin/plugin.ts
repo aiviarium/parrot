@@ -2,6 +2,11 @@
 // account, with its facet published under the host's node as host.<id>.svc.parrot.service.parrot.
 import { definePlugin, feature, t, ui } from "@rookery/sdk"
 
+// The commit of the Parrot repository that hosts run unless a profile sets another ref. A new version of Parrot
+// reaches hosts by changing this with the plugin's version in plugin.json, so an apply never runs code that
+// merged after the plugin was released. A profile that sets ref to a branch such as main follows it instead.
+const PARROT_REF = "7546a22872249e74e698935477abc4810b20a739"
+
 export default definePlugin({
   features: [
     feature("service", {
@@ -15,8 +20,8 @@ export default definePlugin({
       config: t.struct({
         ref: ui(t.string, {
           label: "Version",
-          help: "The branch, tag or commit of the Parrot repository to run. A commit keeps every apply on the same code.",
-          default: "main",
+          help: "The commit, tag or branch of the Parrot repository to run. The default is the commit this version of the plugin pins; a branch such as main follows it on every apply.",
+          default: PARROT_REF,
         }),
         terminals: ui(t.list(t.string), {
           label: "Agents in terminals",

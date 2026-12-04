@@ -9,7 +9,7 @@ and starts it again if it ends.
 
 - The program: `/usr/local/bin/parrot-service`, which runs Parrot from
   `/opt/parrot` with Bun, `/usr/local/lib/parrot/bun`.
-- Version: `{{ rookery_parrot_ref }}`.
+- Version: `{{ rookery_parrot_ref }}`, a commit of the Parrot repository. The plugin pins one, so an apply doesn't run newer code on its own. Set the feature's `ref` to a branch, such as `main`, to follow it; each apply then moves to the branch's newest commit.
 - Sessions are kept in `~/.local/state/parrot/parrot.db`.
 - Its facet is `host.<id>.svc.parrot.service.parrot`, and Rookery's grants for
   the host say who may call it.

@@ -32,6 +32,14 @@ describe("the Rookery plugin", () => {
     })
   })
 
+  test("pins a commit by default, and installs packages without running their scripts as root", () => {
+    expect(readFileSync(join(dir, "plugin.ts"), "utf8")).toMatch(/const PARROT_REF = "[0-9a-f]{40}"/)
+    expect(readFileSync(join(dir, "plugin.ts"), "utf8")).toContain("default: PARROT_REF")
+    const tasks = read("tasks/service.yml").toString()
+    expect(tasks).toMatch(/bun install --frozen-lockfile --ignore-scripts/)
+    expect(tasks).toContain("runuser")
+  })
+
   test("the command it writes passes only flags the service has", () => {
     const template = read("templates/parrot-service.j2").toString()
     const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf8")

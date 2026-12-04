@@ -58,14 +58,53 @@
   ansible.builtin.stat:
     path: /opt/parrot/node_modules
   register: rookery_parrot_modules
+# No lifecycle script of a package runs as root: this task runs as root, so it fetches and links packages only.
+# Sparrow's TypeScript package needs a build, which the next tasks run as the agent account.
 - name: Install the packages
   ansible.builtin.command:
-    cmd: /usr/local/lib/parrot/bun install --frozen-lockfile
+    cmd: /usr/local/lib/parrot/bun install --frozen-lockfile --ignore-scripts
     chdir: /opt/parrot
   environment:
     BUN_INSTALL_CACHE_DIR: /var/cache/parrot-bun
   when: rookery_parrot_sources is changed or not rookery_parrot_modules.stat.exists
   changed_when: true
+- name: Check for the built Sparrow
+  ansible.builtin.stat:
+    path: /opt/parrot/deps/sparrow/packages/sparrow/dist/index.js
+  register: rookery_parrot_sparrow
+- name: Build Sparrow as the agent
+  when: rookery_parrot_sources is changed or not rookery_parrot_sparrow.stat.exists
+  block:
+    - name: Let the agent write Sparrow's build folder
+      ansible.builtin.file:
+        path: /opt/parrot/deps/sparrow/packages/sparrow/dist
+        state: directory
+        owner: "{{ rookery_user }}"
+        mode: "0755"
+    - name: Build Sparrow
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ rookery_user }}", --, /usr/local/lib/parrot/bun, run, build]
+        chdir: /opt/parrot/deps/sparrow/packages/sparrow
+      environment:
+        HOME: "{{ rookery_home }}"
+      changed_when: true
+    - name: Take the build folder back
+      ansible.builtin.file:
+        path: /opt/parrot/deps/sparrow/packages/sparrow/dist
+        state: directory
+        owner: root
+        recurse: true
+# A version of Parrot from before the terminal provider fails to start with --terminal, so say it here.
+- name: Check the version has the terminal provider
+  ansible.builtin.command: grep -q -e --terminal /opt/parrot/packages/parrot-service/src/cli.ts
+  when: rookery_parrot_terminals | length > 0
+  changed_when: false
+  failed_when: false
+  register: rookery_parrot_terminal_support
+- name: Refuse terminals the version can't run
+  ansible.builtin.fail:
+    msg: "Parrot at {{ rookery_parrot_ref }} has no --terminal option. Set the feature's ref to a newer commit, or leave terminals empty."
+  when: rookery_parrot_terminals | length > 0 and rookery_parrot_terminal_support.rc != 0
 - name: Write the service's command
   ansible.builtin.template:
     src: "{{ rookery_plugin_dir }}/templates/parrot-service.j2"

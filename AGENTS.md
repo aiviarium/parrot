@@ -13,7 +13,7 @@ The Rust runtime that came before is at the tag `rust-final`.
 | `packages/parrot-agents/` | `@aiviarium/parrot-agents`: translators for the CLIs' wire protocols and transcripts in `src/`, reporting to the `Sink` in `src/sink.ts`, and fake CLIs in `fake/` |
 | `rookery-plugin/` | The Rookery plugin, `parrot/service`: `plugin.json` and `plugin.ts`, the Ansible tasks and the command template that install and start the service on a host, a guide for agents on the host, and `interfaces/parrot.agents.cbor`, which `bun run generate` writes. It needs nothing of Rookery at run time. See `docs/rookery.md` |
 | `deps/sparrow/` | Sparrow, a pinned submodule. Its TypeScript package is a workspace member that `bun install` builds, and `scripts/test-hub.sh` builds its Go hub |
-| `deps/rookery/` | Rookery, a pinned submodule that is not a workspace member and is never installed. Types come from `deps/rookery/api` and the plugin SDK from `deps/rookery/sdk`, through `paths` in `packages/parrot-service/tsconfig.json`, so a host that runs the service needs only Sparrow |
+| `deps/rookery/` | Rookery, a pinned submodule that is not a workspace member and is never installed. Types come from `deps/rookery/api` and the plugin SDK from `deps/rookery/sdk`, through `paths` in `packages/parrot-service/tsconfig.json`, so a host that runs the service needs only Sparrow. The root `package.json` lists `@aiviarium/sparrow` so the SDK's sources, which are outside every workspace, find it |
 | `scripts/` | `test-hub.sh`, the tests on the reference hub |
 | `site/` | The documentation site, following aiviarium/docs-base. `site/AGENTS.md` says how it is built |
 | `docs/` | The documentation pages, which read on GitHub and build the site |
