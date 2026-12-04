@@ -52,7 +52,9 @@ describe("parrot serve --fake-sign-in", () => {
     const [fake] = await client.call("Providers.list", null)
     expect(fake).toMatchObject({ id: "fake", status: "signedOut" })
     expect(fake?.signInMethods?.map((m) => m.id)).toEqual(["account", "key"])
-    const steps = client.stream("Providers.signIn", { provider: "fake", method: "account" })[Symbol.asyncIterator]()
+    const steps = client
+      .stream("Providers.signIn", { provider: "fake", method: "account" })
+      [Symbol.asyncIterator]()
     await within(steps.next(), "the page to open")
     const paste = await within(steps.next(), "the code to paste")
     if (paste.done || paste.value.variant !== "step") throw new Error("expected a step")
