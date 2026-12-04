@@ -34,6 +34,8 @@ export interface OpencodeOptions {
 }
 
 const PROBE_TTL_MS = 5 * 60_000
+/** How soon a probe that found the CLI not ready looks again: an apply may have just installed or signed it in. */
+const NOT_READY_PROBE_TTL_MS = 10_000
 /** How long the server may take to listen after it starts. */
 const START_TIMEOUT_MS = 30_000
 /** How long a call to the server may take. */
@@ -188,7 +190,7 @@ const SIGN_IN_METHODS = [
 
 export class OpencodeProvider implements Provider {
   readonly id = "opencode"
-  private probed: { at: number; info: Promise<ProviderInfo> } | undefined
+  private probed: { at: number; ttl: number; info: Promise<ProviderInfo> } | undefined
   private offer: { models?: Choice[]; commands?: Command[] } = {}
   readonly command: string[]
 
@@ -206,8 +208,16 @@ export class OpencodeProvider implements Provider {
   }
 
   async info(): Promise<ProviderInfo> {
-    if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
-      this.probed = { at: Date.now(), info: this.probe() }
+    if (!this.probed || Date.now() - this.probed.at > this.probed.ttl) {
+      const probed = { at: Date.now(), ttl: PROBE_TTL_MS, info: this.probe() }
+      void probed.info.then(
+        (i) => {
+          if (i.status !== "ready") probed.ttl = NOT_READY_PROBE_TTL_MS
+        },
+        () => {},
+      )
+      this.probed = probed
+    }
     const base = await this.probed.info
     return {
       ...base,
