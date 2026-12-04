@@ -1,47 +1,81 @@
 #!/usr/bin/env node
-// A fake Pi in RPC mode for tests, in the shapes of Pi 1.5.1's docs (docs/rpc.md, rpc-commands.md,
-// json.md, rpc-extension-ui.md): `fake-pi.mjs --mode rpc --session-id <id>`. It reads the MCP server
-// from `$PI_CODING_AGENT_DIR/mcp.json` as Pi does. Plain Node (18+, no dependencies).
+// A fake Pi in RPC mode for tests, in the shapes of Pi 1.8.0's docs (docs/rpc.md, rpc-commands.md,
+// json.md, rpc-extension-ui.md, session-format.md): `fake-pi.mjs --mode rpc --session-id <id>`. It keeps
+// its session file where Pi does, under `$PI_CODING_AGENT_DIR/sessions/--<path>--/`, and opens an existing
+// one with the same id, as Pi does. It reads the MCP server from `$PI_CODING_AGENT_DIR/mcp.json`. A message
+// that steers a run is answered "Steered: <message>" at its next step. With FAKE_PI_NO_MODELS it has no
+// model it can use, as a Pi signed in to nothing. Plain Node (18+, no dependencies).
 //
 //   [[text:Hello]]  [[slow:40]]  [[think:...]]  [[tool:notes_search {"query":"x"}]]  [[bash:echo hi]]
-//   [[confirm:Run the migration?]] (an extension's confirm dialog)  [[select:Pick one|A|B]]
-//   [[sleep:2000]]  [[recall]]  [[crash]]  [[fail:Overloaded]]
+//   [[edit:a.txt|old|new]]  [[confirm:Run the migration?]] (an extension's confirm dialog)
+//   [[select:Pick one|A|B]]  [[input:Your name?]]  [[hold]] (waits until steered or aborted)
+//   [[sleep:2000]]  [[recall]]  [[settings]] (says the model and thinking level)  [[crash]]  [[fail:Overloaded]]
 import { execSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
 import { join } from "node:path"
 
 const args = process.argv.slice(2)
+if (args.includes("--version")) {
+  process.stdout.write("1.8.0\n")
+  process.exit(0)
+}
 const arg = (n) => {
   const i = args.indexOf(n)
   return i >= 0 ? args[i + 1] : undefined
 }
+const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent")
+const persist = !args.includes("--no-session")
 const sessionId = arg("--session-id") ?? randomUUID()
-let model = arg("--model") ?? "fake/fake-1"
+let model = arg("--model") ?? (process.env.FAKE_PI_NO_MODELS ? "unknown/none" : "fake/fake-1")
 let thinking = arg("--thinking") ?? "off"
-const home = process.env.FAKE_PI_HOME ?? join(tmpdir(), "fake-pi")
-const file = join(home, `${sessionId}.json`)
-let said = []
-try {
-  said = JSON.parse(readFileSync(file, "utf8"))
-} catch {
-  process.stderr.write(
-    `Warning: No project session found with id '${sessionId}'; creating a new session with that id.\n`,
+const cwd = process.cwd()
+const dir = join(agentDir, "sessions", `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`)
+
+// The session file: the current folder's file with this id, or a new one.
+let file =
+  persist && existsSync(dir) ? readdirSync(dir).find((n) => n.endsWith(`_${sessionId}.jsonl`)) : undefined
+const said = []
+let last = null
+if (file) {
+  file = join(dir, file)
+  for (const l of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
+    const e = JSON.parse(l)
+    if (e.id && e.type !== "session") last = e.id
+    if (e.type === "message" && e.message?.role === "user") said.push(e.message.content)
+  }
+} else if (persist) {
+  file = join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${sessionId}.jsonl`)
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(
+    file,
+    `${JSON.stringify({ type: "session", version: 3, id: sessionId, timestamp: new Date().toISOString(), cwd })}\n`,
   )
 }
-const save = () => {
-  mkdirSync(home, { recursive: true })
-  writeFileSync(file, JSON.stringify(said))
+const entry = (fields) => {
+  if (!file) return
+  const id = randomUUID().slice(0, 8)
+  appendFileSync(
+    file,
+    `${JSON.stringify({ id, parentId: last, timestamp: new Date().toISOString(), ...fields })}\n`,
+  )
+  last = id
 }
+
 const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-let run = null // { aborted }
+let run = null // { aborted, steers, steered, wake }
 const dialogs = new Map()
+let stamp = Date.now()
+const nextStamp = () => {
+  stamp = Math.max(stamp + 1, Date.now())
+  return stamp
+}
 
 function mcpServer() {
   try {
-    const cfg = JSON.parse(readFileSync(join(process.env.PI_CODING_AGENT_DIR ?? "", "mcp.json"), "utf8"))
+    const cfg = JSON.parse(readFileSync(join(agentDir, "mcp.json"), "utf8"))
     const [name, s] = Object.entries(cfg.mcpServers ?? {}).find(([, v]) => v.url) ?? []
     if (!s) return null
     const headers = {}
@@ -53,33 +87,48 @@ function mcpServer() {
   }
 }
 
-async function assistantText(text, delay) {
-  out({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } })
-  out({ type: "message_update", usage: {}, assistantMessageEvent: { type: "text_start", contentIndex: 0 } })
-  for (const w of text.split(/(?<= )/)) {
-    if (run?.aborted) break
+const USAGE = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { total: 0.0001 } }
+
+/** One assistant message, streamed block by block, and written to the session file. */
+async function assistant(blocks, delay, stopReason = "stop", extra = {}) {
+  const timestamp = nextStamp()
+  out({
+    type: "message_start",
+    message: { role: "assistant", content: [], stopReason: "pending", timestamp },
+  })
+  for (const [i, b] of blocks.entries()) {
+    const kind = b.type === "thinking" ? "thinking" : b.type === "text" ? "text" : null
+    if (!kind) continue
+    const text = b.text ?? b.thinking
+    out({ type: "message_update", assistantMessageEvent: { type: `${kind}_start`, contentIndex: i } })
+    for (const w of text.split(/(?<= )/)) {
+      if (run?.aborted) break
+      out({
+        type: "message_update",
+        assistantMessageEvent: { type: `${kind}_delta`, contentIndex: i, delta: w },
+      })
+      if (delay) await sleep(delay)
+    }
     out({
       type: "message_update",
-      usage: {},
-      assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: w },
+      assistantMessageEvent: { type: `${kind}_end`, contentIndex: i, content: text },
     })
-    if (delay) await sleep(delay)
   }
-  out({
-    type: "message_update",
-    usage: {},
-    assistantMessageEvent: { type: "text_end", contentIndex: 0, content: text },
-  })
-  out({
-    type: "message_end",
-    message: {
-      role: "assistant",
-      content: [{ type: "text", text }],
-      stopReason: "stop",
-      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { total: 0.0001 } },
-    },
-  })
+  const message = {
+    role: "assistant",
+    content: blocks,
+    provider: model.split("/")[0],
+    model: model.split("/")[1],
+    usage: USAGE,
+    stopReason,
+    timestamp,
+    ...extra,
+  }
+  out({ type: "message_end", message })
+  entry({ type: "message", message })
 }
+
+const text = (t, delay) => assistant([{ type: "text", text: t }], delay)
 
 function dialog(method, fields) {
   const id = randomUUID()
@@ -87,53 +136,69 @@ function dialog(method, fields) {
   return new Promise((r) => dialogs.set(id, r))
 }
 
-async function tool(name, args, exec) {
+async function tool(name, input, exec) {
   const toolCallId = `call_${randomUUID().slice(0, 8)}`
-  out({ type: "tool_execution_start", toolCallId, toolName: name, args })
-  let result
+  await assistant([{ type: "toolCall", id: toolCallId, name, arguments: input }], 0, "toolUse")
+  out({ type: "tool_execution_start", toolCallId, toolName: name, args: input })
+  let content
   let isError = false
   try {
-    result = { content: [{ type: "text", text: await exec() }], details: {} }
+    content = [{ type: "text", text: await exec() }]
   } catch (e) {
-    result = { content: [{ type: "text", text: String(e.message ?? e) }], details: {} }
+    content = [{ type: "text", text: String(e.message ?? e) }]
     isError = true
   }
-  out({ type: "tool_execution_end", toolCallId, toolName: name, result, isError, durationMs: 1 })
-  return { text: result.content[0].text, isError }
+  out({
+    type: "tool_execution_end",
+    toolCallId,
+    toolName: name,
+    result: { content, details: {} },
+    isError,
+    durationMs: 1,
+  })
+  entry({
+    type: "message",
+    message: { role: "toolResult", toolCallId, toolName: name, content, isError, timestamp: nextStamp() },
+  })
+  return { text: content[0].text, isError }
 }
 
-async function prompt(text) {
-  run = { aborted: false }
-  said.push(text)
-  save()
+function user(t) {
+  said.push(t)
+  out({ type: "message_start", message: { role: "user", content: t } })
+  out({ type: "message_end", message: { role: "user", content: t } })
+  entry({ type: "message", message: { role: "user", content: t, timestamp: nextStamp() } })
+}
+
+/** Answers the messages that steered the run since its last step. */
+async function steered(delay) {
+  while (run.steers.length && !run.aborted) {
+    const t = run.steers.shift()
+    user(t)
+    await text(`Steered: ${t}`, delay)
+  }
+}
+
+async function prompt(t) {
+  run = { aborted: false, steers: [], steered: false, wake: null }
   out({ type: "agent_start" })
-  out({ type: "turn_start" })
-  out({ type: "message_start", message: { role: "user", content: text } })
-  out({ type: "message_end", message: { role: "user", content: text } })
+  user(t)
   let delay = 0
   let error = null
-  const ds = [...text.matchAll(/\[\[(\w+)(?::([\s\S]*?))?\]\]/g)]
-  if (!ds.length) await assistantText(`You said: ${text}`, delay)
+  const ds = [...t.matchAll(/\[\[(\w+)(?::([\s\S]*?))?\]\]/g)]
+  if (!ds.length) await text(`You said: ${t}`, delay)
   for (const [, op, a = ""] of ds) {
+    await steered(delay)
     if (run.aborted || error) break
     switch (op) {
       case "text":
-        await assistantText(a, delay)
+        await text(a, delay)
         break
       case "slow":
         delay = Number(a) || 0
         break
       case "think":
-        out({
-          type: "message_update",
-          usage: {},
-          assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
-        })
-        out({
-          type: "message_update",
-          usage: {},
-          assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: a },
-        })
+        await assistant([{ type: "thinking", thinking: a }], delay)
         break
       case "tool": {
         const sp = a.indexOf(" ")
@@ -165,36 +230,51 @@ async function prompt(text) {
           const res = await post(2, "tools/call", { name, arguments: input })
           return (res.content ?? []).map((c) => c.text ?? "").join("\n")
         })
-        await assistantText(
-          r.isError ? `The tool failed: ${r.text}` : `The tool said: ${r.text.slice(0, 300)}`,
-          delay,
-        )
+        await text(r.isError ? `The tool failed: ${r.text}` : `The tool said: ${r.text.slice(0, 300)}`, delay)
         break
       }
       case "bash":
-        await tool("bash", { command: a }, async () => execSync(a, { cwd: process.cwd(), encoding: "utf8" }))
-        await assistantText("Ran it.", delay)
+        await tool("bash", { command: a }, async () => execSync(a, { cwd, encoding: "utf8" }))
+        await text("Ran it.", delay)
         break
+      case "edit": {
+        const [path, oldText, newText] = a.split("|")
+        await tool("edit", { path, edits: [{ oldText, newText }] }, async () => `Edited ${path}`)
+        break
+      }
       case "confirm": {
         const r = await dialog("confirm", { title: a, message: "An extension asks first" })
         if (run.aborted) break
-        await assistantText(r?.confirmed ? "Confirmed." : "Not confirmed.", delay)
+        await text(r?.confirmed ? "Confirmed." : "Not confirmed.", delay)
         break
       }
       case "select": {
         const [title, ...options] = a.split("|")
         const r = await dialog("select", { title, options })
         if (run.aborted) break
-        await assistantText(r?.cancelled ? "Nothing picked." : `You picked ${r?.value}.`, delay)
+        await text(r?.cancelled ? "Nothing picked." : `You picked ${r?.value}.`, delay)
         break
       }
+      case "input": {
+        const r = await dialog("input", { title: a })
+        if (run.aborted) break
+        await text(r?.cancelled ? "No answer." : `You wrote ${r?.value}.`, delay)
+        break
+      }
+      case "hold":
+        // A message that steered the run before it got here counts too.
+        while (!run.steered && !run.aborted) await new Promise((r) => (run.wake = r))
+        break
       case "sleep": {
         const until = Date.now() + (Number(a) || 1000)
         while (Date.now() < until && !run.aborted) await sleep(25)
         break
       }
       case "recall":
-        await assistantText(`Before this you said: ${said.slice(0, -1).join(" / ") || "nothing"}`, delay)
+        await text(`Before this you said: ${said.slice(0, -1).join(" / ") || "nothing"}`, delay)
+        break
+      case "settings":
+        await text(`Settings: model=${model} thinking=${thinking}`, delay)
         break
       case "crash":
         process.stderr.write("fake-pi: crashing as asked\n")
@@ -202,48 +282,46 @@ async function prompt(text) {
         break
       case "fail":
         error = a || "failed"
-        out({
-          type: "message_end",
-          message: { role: "assistant", content: [], stopReason: "error", errorMessage: error },
-        })
+        await assistant([], 0, "error", { errorMessage: error })
         break
     }
   }
+  if (!error) await steered(delay)
+  if (run.aborted)
+    entry({
+      type: "message",
+      message: { role: "assistant", content: [], stopReason: "aborted", timestamp: nextStamp() },
+    })
   out({ type: "agent_end", messages: [], willRetry: false })
   const aborted = run.aborted
   run = null
   out({ type: "agent_settled", aborted })
 }
 
+const MODELS = [
+  {
+    id: "fake-1",
+    name: "Fake 1",
+    provider: "fake",
+    reasoning: true,
+    input: ["text", "image"],
+    contextWindow: 100000,
+  },
+  { id: "fake-2", name: "Fake 2", provider: "fake", reasoning: false, input: ["text"], contextWindow: 50000 },
+]
+
 const handlers = {
   get_state: () => ({
-    model: { id: model.split("/")[1], name: "Fake 1", provider: model.split("/")[0] },
+    ...(model.startsWith("unknown/")
+      ? {}
+      : { model: { id: model.split("/")[1], name: "Fake 1", provider: model.split("/")[0] } }),
     thinkingLevel: thinking,
     isStreaming: !!run,
     sessionId,
-    sessionFile: file,
+    ...(file ? { sessionFile: file } : {}),
     messageCount: said.length,
   }),
-  get_available_models: () => ({
-    models: [
-      {
-        id: "fake-1",
-        name: "Fake 1",
-        provider: "fake",
-        reasoning: true,
-        input: ["text", "image"],
-        contextWindow: 100000,
-      },
-      {
-        id: "fake-2",
-        name: "Fake 2",
-        provider: "fake",
-        reasoning: false,
-        input: ["text"],
-        contextWindow: 50000,
-      },
-    ],
-  }),
+  get_available_models: () => ({ models: process.env.FAKE_PI_NO_MODELS ? [] : MODELS }),
   get_available_thinking_levels: () => ({ levels: ["off", "low", "medium", "high"] }),
   get_commands: () => ({
     commands: [
@@ -253,10 +331,12 @@ const handlers = {
   }),
   set_model: (m) => {
     model = `${m.provider}/${m.modelId}`
+    entry({ type: "model_change", provider: m.provider, modelId: m.modelId })
     return { id: m.modelId, provider: m.provider, name: m.modelId }
   },
   set_thinking_level: (m) => {
     thinking = m.level
+    entry({ type: "thinking_level_change", thinkingLevel: m.level })
     return undefined
   },
 }
@@ -284,7 +364,9 @@ process.stdin.on("data", (d) => {
         r(m)
       }
     } else if (m.type === "prompt") {
-      if (run && !m.streamingBehavior)
+      if (model.startsWith("unknown/"))
+        reply({ success: false, error: "No API key found for the selected model" })
+      else if (run && !m.streamingBehavior)
         reply({ success: false, error: "The agent is streaming; set streamingBehavior" })
       else {
         reply({ success: true, data: { disposition: run ? "queued" : "started" } })
@@ -292,9 +374,16 @@ process.stdin.on("data", (d) => {
       }
     } else if (m.type === "steer") {
       reply({ success: true, data: { disposition: "queued" } })
-      if (run) said.push(m.message)
+      if (run) {
+        run.steers.push(m.message)
+        run.steered = true
+        run.wake?.()
+      }
     } else if (m.type === "abort") {
-      if (run) run.aborted = true
+      if (run) {
+        run.aborted = true
+        run.wake?.()
+      }
       for (const [id, r] of dialogs) {
         dialogs.delete(id)
         r({ cancelled: true })

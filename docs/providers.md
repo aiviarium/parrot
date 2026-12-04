@@ -6,6 +6,8 @@ A provider runs one kind of agent CLI for the service. The service runs these:
 | --- | --- | --- |
 | `claude` | Claude Code, in stream-json | [Claude Code](claude-code.md) |
 | `codex` | Codex, through its app server | [Codex](codex.md) |
+| `pi` | Pi, in RPC mode | [Pi](pi.md) |
+| `opencode` | opencode, through its server | [opencode](opencode.md) |
 | `fake` | None: a scripted agent, with `--fake` | [The fake provider](#the-fake-provider) |
 
  The runtime keeps ids, turns, the queue, requests, sequence numbers, the store and the watchers. So a provider stays a translation between one CLI and a small contract, `Provider` in `packages/parrot-service/src/provider.ts`.

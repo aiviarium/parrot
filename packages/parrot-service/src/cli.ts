@@ -27,7 +27,8 @@ Options of serve:
   --credential-file FILE   the node's link credential (default: $PARROT_HUB_CREDENTIAL)
   --state-dir DIR          where sessions are kept (default: $XDG_STATE_HOME/parrot)
   --memory                 keep sessions in memory only
-  --provider ID            run this provider; repeat it for several (default: every built-in one: claude, codex)
+  --provider ID            run this provider; repeat it for several (default: every built-in one: claude, codex, pi,
+                           opencode)
   --fake                   add the fake provider, a scripted agent for trying a client
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
 `

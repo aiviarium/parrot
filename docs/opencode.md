@@ -1,0 +1,59 @@
+# opencode
+
+The `opencode` provider runs opencode's server, `opencode serve`, and calls its v2 API. It lists and reads the sessions opencode keeps, those of opencode's own interface among them. It needs opencode 1.19 or later on the service's `PATH`, and was checked against 2.4.4.
+
+## How it runs the CLI
+
+Each session gets a server of its own, started in the session's folder:
+
+```bash
+OPENCODE_PASSWORD=<random> opencode serve --hostname 127.0.0.1 --port 0
+```
+
+The server listens on a loopback port it picks, and only this service knows its password, which reaches it through its environment. The provider follows the server's event stream before it sends anything. It then creates the session with `POST /api/session`, or checks that a stopped one still exists.
+
+| Prompt | Becomes |
+| --- | --- |
+| A prompt while no turn runs | `POST /api/session/{id}/prompt` |
+| A prompt during a turn | The same, with `delivery: "steer"` |
+| Images and files | Data URIs in the prompt's `files` |
+
+An interrupt is `POST /api/session/{id}/interrupt`, and a new model `POST /api/session/{id}/model`.
+
+## What it reports
+
+| opencode | Becomes |
+| --- | --- |
+| `session.text.*`, `session.reasoning.*` | `assistant` and `reasoning` items, streaming |
+| `shell` and `bash` tools | A `command` item, with its output |
+| `edit`, `write`, `patch` | A `fileChange` item |
+| `webfetch`, `websearch` | A `web` item |
+| `task` | A `subagent` item |
+| `todowrite` | A `plan` item, a draft with its steps |
+| Any other tool | A `tool` item, its input shown while the model writes it |
+| A child session | A `subagent` item that completes when the child is idle |
+| `permission.asked` | An `approval` request: allow once, always allow, or deny |
+| `session.step.ended` | The tokens and cost of the step |
+| `session.execution.*`, `session.idle` | The end of the turn: completed, interrupted, or failed with its error |
+
+## Settings
+
+| Setting | Values | Changes |
+| --- | --- | --- |
+| Model | Every model of opencode's providers, as `provider/id` | Live |
+
+A session started without a model gets opencode's own. opencode has no effort setting, and its agents are not offered as modes.
+
+## Sessions kept elsewhere
+
+The provider starts a short-lived server to list the sessions opencode keeps (`GET /api/session`), newest first, leaving out child sessions and those with no title. Attaching one reads its messages in pages, oldest first. opencode's store has no file the provider could follow, so an attached session shows what it held when it was attached, and a prompt resumes it in a server of the service.
+
+## Status
+
+| Status | When |
+| --- | --- |
+| `missing` | `opencode --version` fails |
+| `unsupported` | The version is older than 1.19 |
+| `ready` | Otherwise |
+
+opencode signs in per model provider, and its models list only what it can use, so the provider doesn't report `signedOut`. It asks a short-lived server for the models and commands when it first checks the CLI, and again after five minutes.

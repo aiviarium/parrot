@@ -20,7 +20,7 @@ import type {
 } from "../provider"
 import { LineTail } from "../tail"
 import { VERSION } from "../version"
-import { headLines, older, QUIET, versionOf, within } from "./records"
+import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
 
 export interface CodexOptions {
   /** The command that runs Codex. `codex` on the PATH by default. */
@@ -323,14 +323,4 @@ export class CodexBinding implements Binding {
     }
     this.sink.exited(code === 0 ? undefined : stderr || `Codex exited with code ${code}`)
   }
-}
-
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let t: ReturnType<typeof setTimeout>
-  return Promise.race([
-    p.finally(() => clearTimeout(t)),
-    new Promise<never>((_, reject) => {
-      t = setTimeout(() => reject(new Error(`${what} in ${ms} ms`)), ms)
-    }),
-  ])
 }
