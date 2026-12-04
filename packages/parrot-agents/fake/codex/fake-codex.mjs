@@ -6,7 +6,9 @@
 // Plain Node (18+, no dependencies).
 //
 // A message is read as directives in double brackets; text outside them is ignored. Without any, the
-// answer is "You said: <message>".
+// answer is "You said: <message>". A message that steers a turn is answered "Also: <message>" at its next
+// step. The app server writes a rollout file in the real one's place and shape, and resumes a thread from
+// one another program wrote. `login status` says it is signed in, unless FAKE_CODEX_SIGNED_OUT is set.
 //
 //   [[text:Hello there]]           streams the text, word by word
 //   [[slow:40]]                    waits 40 ms between streamed words from here on
@@ -17,6 +19,8 @@
 //   [[question:Tea or coffee?|Tea|Coffee]]  asks with request_user_input, then says what was picked
 //   [[plan:Step one|Step two]]     updates the turn's plan
 //   [[sleep:2000]]                 waits (an interrupt ends the turn)
+//   [[hold]]                       waits until a message steers the turn or an interrupt ends it
+//   [[settings]]                   says the turn's model, effort, approval policy, sandbox and collaboration mode
 //   [[recall]]                     says what was said before in this thread (to test resume)
 //   [[crash]]                      exits with status 3 in the middle of the turn
 //   [[fail:Overloaded]]            ends the turn as failed
@@ -154,7 +158,12 @@ async function appServer() {
   const out = (m) => process.stdout.write(`${JSON.stringify(m)}\n`)
   const notify = (method, params) => out({ method, params, emittedAtMs: Date.now() })
   let thread = null // { id, cwd, said: [], mcp, approval, sandbox, model }
-  let turn = null // { id, interrupted, steer: [] }
+  let turn = null // { id, interrupted, steer: [], wake, settings }
+  // The rollout, in the core's shape the real CLI writes: PascalCase item types, snake_case fields.
+  const rec = (payload) => rollout(rolloutPath(thread.id, thread.cwd, true), payload)
+  const recItem = (item) => rec({ type: "item_completed", thread_id: thread.id, turn_id: turn?.id, item })
+  const recUser = (text) =>
+    recItem({ type: "UserMessage", id: `um-${randomUUID().slice(0, 8)}`, content: [{ type: "text", text }] })
   let reqCounter = 0
   const waiting = new Map()
   const ask = (method, params) => {
@@ -200,14 +209,27 @@ async function appServer() {
       if (delay) await sleep(delay)
     }
     notify("item/completed", { item: { type: "agentMessage", id, text, phase }, threadId: thread.id, turnId })
+    recItem({ type: "AgentMessage", id, content: [{ type: "Text", text }], phase })
     return text
   }
 
+  /** Answers the messages that steered the turn since its last step. */
+  async function steered(turnId, delay) {
+    const said = []
+    while (turn.steer.length && !turn.interrupted) {
+      const text = turn.steer.shift()
+      recUser(text)
+      said.push(await streamText(turnId, `Also: ${text}`, delay))
+    }
+    return said
+  }
+
   async function runTurn(turnId, text) {
-    turn = { id: turnId, interrupted: false, steer: [] }
     notify("turn/started", { threadId: thread.id, turn: { id: turnId, items: [], status: "inProgress" } })
     thread.said.push(text)
     saveThread(thread)
+    rec({ type: "task_started", turn_id: turnId, root_turn_id: turnId })
+    recUser(text)
     const said = []
     let delay = 0
     let failed = null
@@ -216,7 +238,7 @@ async function appServer() {
     for (const [op, a] of ds) {
       if (turn.interrupted) break
       // A message that steered the turn is taken at the next step.
-      while (turn.steer.length) said.push(await streamText(turnId, `Also: ${turn.steer.shift()}`, delay))
+      said.push(...(await steered(turnId, delay)))
       switch (op) {
         case "text":
           said.push(await streamText(turnId, a, delay))
@@ -317,6 +339,15 @@ async function appServer() {
           if (turn.interrupted) break
           if (decision === "accept" || decision === "acceptForSession") {
             const r = run(a, thread.cwd)
+            recItem({
+              type: "CommandExecution",
+              id,
+              command: ["/bin/bash", "-lc", a],
+              cwd: `file://${thread.cwd}`,
+              status: r.code === 0 ? "completed" : "failed",
+              aggregated_output: r.output,
+              exit_code: r.code,
+            })
             notify("item/completed", {
               item: {
                 ...base,
@@ -364,6 +395,12 @@ async function appServer() {
           if (turn.interrupted) break
           if (decision === "accept" || decision === "acceptForSession") {
             writeFile(thread.cwd, path, content)
+            recItem({
+              type: "FileChange",
+              id,
+              changes: { [full]: { type: "add", content } },
+              status: "completed",
+            })
             notify("item/completed", {
               item: { type: "fileChange", id, changes, status: "completed" },
               threadId: thread.id,
@@ -417,6 +454,21 @@ async function appServer() {
           while (Date.now() < until && !turn.interrupted) await sleep(25)
           break
         }
+        case "hold":
+          // A message that steered the turn before it got here counts too.
+          while (!turn.steered && !turn.interrupted) await new Promise((r) => (turn.wake = r))
+          break
+        case "settings": {
+          const st = turn.settings
+          said.push(
+            await streamText(
+              turnId,
+              `Settings: model=${st.model ?? thread.model} effort=${st.effort ?? "none"} approval=${st.approval ?? thread.approval} sandbox=${st.sandbox ?? "none"} mode=${st.mode ?? "none"}`,
+              delay,
+            ),
+          )
+          break
+        }
         case "recall":
           said.push(
             await streamText(
@@ -436,8 +488,7 @@ async function appServer() {
       }
       if (failed) break
     }
-    while (turn.steer.length && !turn.interrupted)
-      said.push(await streamText(turnId, `Also: ${turn.steer.shift()}`, delay))
+    said.push(...(await steered(turnId, delay)))
     notify("thread/tokenUsage/updated", {
       threadId: thread.id,
       turnId,
@@ -462,6 +513,16 @@ async function appServer() {
       },
     })
     const status = turn.interrupted ? "interrupted" : failed ? "failed" : "completed"
+    rec({
+      type: "token_count",
+      info: {
+        total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 50 },
+        last_token_usage: { input_tokens: 100, output_tokens: 50 },
+        model_context_window: 200000,
+      },
+    })
+    if (status === "interrupted") rec({ type: "turn_aborted", turn_id: turnId, reason: "interrupted" })
+    else rec({ type: "task_complete", turn_id: turnId, last_agent_message: said.at(-1) ?? null })
     notify("turn/completed", {
       threadId: thread.id,
       turn: {
@@ -540,6 +601,7 @@ async function appServer() {
         model: p.model ?? "fake-mini",
       }
       saveThread(thread)
+      rolloutPath(thread.id, thread.cwd, true)
       notify("thread/started", { thread: threadInfo() })
       return {
         thread: threadInfo(),
@@ -552,7 +614,27 @@ async function appServer() {
       }
     },
     "thread/resume": (p) => {
-      const t = loadThread(p.threadId)
+      let t = loadThread(p.threadId)
+      const path = rolloutPath(p.threadId, null, false)
+      if (!t && path) {
+        // A thread another program recorded: its prompts are in its rollout.
+        const lines = readFileSync(path, "utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((l) => JSON.parse(l))
+        const meta = lines.find((m) => m.type === "session_meta")?.payload ?? {}
+        t = {
+          id: p.threadId,
+          cwd: meta.cwd ?? p.cwd ?? process.cwd(),
+          said: lines
+            .filter((m) => m.payload?.type === "item_completed" && m.payload.item?.type === "UserMessage")
+            .map((m) => m.payload.item.content.map((c) => c.text).join("\n")),
+          mcp: {},
+          approval: "on-request",
+          sandbox: "workspace-write",
+          model: "fake-mini",
+        }
+      }
       if (!t) throw { code: -32600, message: `no rollout found for thread id ${p.threadId}` }
       thread = {
         ...t,
@@ -583,6 +665,15 @@ async function appServer() {
         .join("\n")
       const images = (p.input ?? []).filter((i) => i.type === "image" || i.type === "localImage").length
       const id = randomUUID()
+      const settings = {
+        model: p.model,
+        effort: p.effort,
+        approval: p.approvalPolicy,
+        sandbox: p.sandboxPolicy?.type,
+        mode: p.collaborationMode?.mode,
+      }
+      // The turn is active once turn/start answers, as the real one is, so a steer right after it lands.
+      turn = { id, interrupted: false, steer: [], wake: null, settings }
       setTimeout(
         () =>
           runTurn(id, images ? `${text} [[text:I see ${images} image${images === 1 ? "" : "s"}.]]` : text),
@@ -599,11 +690,14 @@ async function appServer() {
           .map((i) => i.text)
           .join("\n"),
       )
+      turn.steered = true
+      turn.wake?.()
       return { turnId: turn.id }
     },
     "turn/interrupt": (p) => {
       if (turn && p.turnId === turn.id) {
         turn.interrupted = true
+        turn.wake?.()
         for (const [id, w] of waiting) {
           notify("serverRequest/resolved", { threadId: thread.id, requestId: id })
           w.resolve(w.method.endsWith("requestUserInput") ? { answers: {} } : { decision: "cancel" })
@@ -659,5 +753,10 @@ async function appServer() {
 
 const args = process.argv.slice(2)
 if (args.includes("--version")) process.stdout.write("codex-cli 0.167.1 (fake)\n")
-else if (args[0] === "app-server") appServer()
+else if (args[0] === "login" && args[1] === "status") {
+  if (process.env.FAKE_CODEX_SIGNED_OUT) {
+    process.stderr.write("Not logged in\n")
+    process.exitCode = 1
+  } else process.stderr.write("Logged in using ChatGPT\n")
+} else if (args[0] === "app-server") appServer()
 else import("./tui.mjs").then((m) => m.tui(args))

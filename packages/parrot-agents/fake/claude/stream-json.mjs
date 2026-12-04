@@ -445,7 +445,8 @@ async function runTurn(text) {
         break
       }
       case "hold":
-        while (!turn.steers.length && !turn.interrupted) await new Promise((r) => (turn.wake = r))
+        // A message that steered the turn before it got here counts too.
+        while (!turn.steered && !turn.interrupted) await new Promise((r) => (turn.wake = r))
         break
       case "recall":
         said.push(
@@ -586,6 +587,7 @@ rl.on("line", (line) => {
     // A message while a turn runs joins it; otherwise it starts the next turn.
     if (turn && !turn.interrupted) {
       turn.steers.push(text)
+      turn.steered = true
       turn.wake?.()
     } else {
       queue.push(text)

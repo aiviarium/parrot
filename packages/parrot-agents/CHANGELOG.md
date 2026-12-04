@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The Codex translator and rollout reader report to a `Sink` as well. Commands, file changes (with renames), MCP and dynamic tool calls, web searches, plans and compactions get their own item kinds, and requests keep Codex's question ids.
+- The fake Codex writes rollouts in the real one's shape, resumes threads from them, and has `[[hold]]` and `[[settings]]`.
+
 - The Claude Code translator and transcript reader report `parrot.agents` items, requests and turns to a `Sink`, checked against CLI 2.1.336.
 - The fake Claude Code takes `--replay-user-messages`, lets a message join a running turn, and writes fuller transcripts. New directives: `[[hold]]` and `[[args]]`.
 

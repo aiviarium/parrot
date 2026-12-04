@@ -21,11 +21,11 @@ Each module's header describes the messages it sends and reads.
 
 ## The sink
 
-The Claude Code translator and its transcript reader report to a `Sink`, the same object the service gives each run of a CLI. Its methods take `parrot.agents` values: `item(id, body)` with an `ItemBody`, `request(id, body)` with a `RequestBody`, and `turnEnded(end)` with the turn's status, stop reason and usage. [Providers](../providers.md#the-contract) lists them all. Item and request ids are the CLI's own, such as a tool call's id, so the live protocol and the transcript give an item the same id.
+The Claude Code and Codex translators and their transcript readers report to a `Sink`, the same object the service gives each run of a CLI. Its methods take `parrot.agents` values: `item(id, body)` with an `ItemBody`, `request(id, body)` with a `RequestBody`, and `turnEnded(end)` with the turn's status, stop reason and usage. [Providers](../providers.md#the-contract) lists them all. Item and request ids are the CLI's own, such as a tool call's id, so the live protocol and the transcript give an item the same id.
 
 ## The reporter
 
-The Codex, Pi and ACP translators report to the older `Reporter`, with six methods:
+The Pi and ACP translators report to the older `Reporter`, with six methods:
 
 | Method | Reports |
 | --- | --- |
@@ -52,12 +52,10 @@ The models, modes, efforts, commands and skills of the agent travel in `meta` as
 | `Attachment` | A blob id, name, content type and size |
 | `ContextText` | Text from an `@` mention, with its URI and title |
 | `DriverInput` | A prompt's text, context and attachments |
-| `LineResult` | What a transcript line said: a prompt, a turn end or a session id |
-| `TranscriptReader` | A reader with one `line(text)` method |
 
 ## Transcript readers
 
-Claude Code and Codex write a transcript for each session. `ClaudeTranscript` and `CodexTranscript` read one line at a time and pass the content to the same translator that reads the live protocol, so items look the same from either source. `ClaudeTranscript` reports prompts and the ends of turns to its sink too, and keeps the session's id, folder and title in `meta`. A line of `CodexTranscript` returns a `LineResult` when it says something that isn't an item: a prompt, the end of a turn or the CLI's session id.
+Claude Code and Codex write a transcript for each session. `ClaudeTranscript` and `CodexTranscript` read one line at a time and pass the content to the same translator that reads the live protocol, so items look the same from either source. Both report prompts and the ends of turns to their sink too, and keep the session's id, folder and title in `meta`.
 
 ## Fake CLIs
 

@@ -17,9 +17,9 @@ import { stdio } from "@aiviarium/sparrow/pipe"
 import { parrotFacet, parrotHandlers } from "./facet"
 import type { Runtime } from "./runtime"
 import { messageOf } from "./session"
+import { VERSION } from "./version"
 
-/** The version of this package, as the schema names it. */
-export const VERSION = "0.1.0"
+export { VERSION }
 
 function options(facet: string, runtime: Runtime) {
   return {

@@ -16,7 +16,7 @@ parrot interface [--hash | --ref-interfaces]
 | `runtime.ts` | Every session, the providers, discovery and attaching, and the list watchers |
 | `session.ts` | One session: turns, items, the queue, requests, sequence numbers and watchers |
 | `provider.ts` | The contract a provider implements: `Provider`, `Binding` and `Sink` |
-| `providers/` | The providers: `claude.ts` runs Claude Code, and `fake.ts` is a scripted agent for tests and for trying a client |
+| `providers/` | The providers: `claude.ts` runs Claude Code, `codex.ts` Codex's app server, and `fake.ts` is a scripted agent for tests and for trying a client. `records.ts` has what reading their session records shares |
 | `cli-process.ts` | An agent CLI as a child process in a group of its own, speaking lines of JSON |
 | `facet.ts` | The runtime as a Sparrow facet, with errors as Sparrow statuses |
 | `serve.ts` | Dialling a hub as a node, or serving a parent on standard input and output |
