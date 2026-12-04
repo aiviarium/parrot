@@ -35,6 +35,8 @@ export interface ClaudeOptions {
 
 /** How long what the CLI said about itself is trusted before it is asked again. */
 const PROBE_TTL_MS = 5 * 60_000
+/** How soon a probe that found the CLI not ready looks again: an apply may have just installed or signed it in. */
+const NOT_READY_PROBE_TTL_MS = 10_000
 /** How long the CLI may take to answer `initialize` after it starts. */
 const START_TIMEOUT_MS = 60_000
 /** How much of a transcript is read to describe it. */
@@ -89,7 +91,7 @@ export const projectFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-")
 
 export class ClaudeProvider implements Provider {
   readonly id = "claude"
-  private probed: { at: number; info: Promise<ProviderInfo> } | undefined
+  private probed: { at: number; ttl: number; info: Promise<ProviderInfo> } | undefined
   private offer: { models?: Choice[]; commands?: Command[] } = {}
   private readonly command: string[]
   readonly configDir: string
@@ -117,8 +119,16 @@ export class ClaudeProvider implements Provider {
   }
 
   async info(): Promise<ProviderInfo> {
-    if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
-      this.probed = { at: Date.now(), info: this.probe() }
+    if (!this.probed || Date.now() - this.probed.at > this.probed.ttl) {
+      const probed = { at: Date.now(), ttl: PROBE_TTL_MS, info: this.probe() }
+      void probed.info.then(
+        (i) => {
+          if (i.status !== "ready") probed.ttl = NOT_READY_PROBE_TTL_MS
+        },
+        () => {},
+      )
+      this.probed = probed
+    }
     const base = await this.probed.info
     return {
       ...base,
