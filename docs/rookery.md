@@ -40,14 +40,14 @@ An apply does this on the host, as root:
 | --- | --- |
 | Bun | Installs a pinned version, checked against its checksum, in `/usr/local/lib/parrot`. The host's own Bun is left alone |
 | Sources | Fetches this repository at the feature's `ref` into `/opt/parrot`, with Sparrow, and installs the packages without running their lifecycle scripts, which would run as root. Sparrow's TypeScript package needs a build, which runs as the agent account |
-| Command | Writes `/usr/local/bin/parrot-service`, which runs `parrot serve --stdio` with the feature's config |
+| Command | None: rookeryd runs `parrot serve --stdio` with Bun, and the service reads the feature's config from `ROOKERY_CONFIG` |
 
-Then rookeryd starts `parrot-service` as the agent account. The service keeps its sessions in the agent's `~/.local/state/parrot`.
+Then rookeryd starts the service as the agent account. The service keeps its sessions in the agent's `~/.local/state/parrot`.
 
 | Config | Means |
 | --- | --- |
-| `ref` | The commit, tag or branch of this repository to run. The default is a commit the plugin pins, so a new version of Parrot reaches hosts with a new version of the plugin. A branch such as `main` follows it on every apply. `terminals` needs a version with `--terminal`, and the apply fails saying so when `ref` is older |
-| `terminals` | The agents in terminals to offer, one `ID=COMMAND` each. None by default |
+| `ref` | The commit, tag or branch of this repository to run. The default is a commit the plugin pins, so a new version of Parrot reaches hosts with a new version of the plugin. A branch such as `main` follows it on every apply. `terminals` and `fake` need a version that reads `ROOKERY_CONFIG`, and the apply fails saying so when `ref` is older |
+| `terminals` | The agents in terminals to offer, one `ID=COMMAND` each. None by default. They add to any `--terminal` option |
 | `fake` | Also offer the fake provider. Off by default |
 
 The plugin's folder also holds `parrot.agents.cbor`, the interface document, which `bun run generate` rewrites whenever the interface changes. Rookery stores it with the plugin, and the hub holds it for as long as the plugin is installed and enabled.

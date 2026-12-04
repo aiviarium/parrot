@@ -34,7 +34,16 @@ export default definePlugin({
           default: false,
         }),
       }),
-      service: { command: ["/usr/local/bin/parrot-service"], facets: ["parrot"] },
+      // One command for every host: the service reads the feature's config from ROOKERY_CONFIG.
+      service: {
+        command: [
+          "/usr/local/lib/parrot/bun",
+          "/opt/parrot/packages/parrot-service/src/cli.ts",
+          "serve",
+          "--stdio",
+        ],
+        facets: ["parrot"],
+      },
     }),
   ],
   interfaces: ["interfaces/parrot.agents.cbor"],

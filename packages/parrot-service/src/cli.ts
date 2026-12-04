@@ -11,6 +11,7 @@ import { builtinProviders } from "./providers"
 import { AcpProvider, acpAgent } from "./providers/acp"
 import { FakeProvider } from "./providers/fake"
 import { TerminalProvider, terminalAgent } from "./providers/terminal"
+import { rookeryConfig } from "./rookery-config"
 import { Runtime } from "./runtime"
 import { serveHub, serveStdio, VERSION } from "./serve"
 import { messageOf } from "./session"
@@ -39,6 +40,10 @@ Options of serve:
                            profile for the program reads its screen; repeat it for several
   --fake                   add the fake provider, a scripted agent for trying a client
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
+
+Environment:
+  ROOKERY_CONFIG           on a Rookery host, the feature's config as JSON: terminals, a list of ID=COMMAND added to
+                           --terminal, and fake, true to add the fake provider
 `
 
 const log = (m: string) => process.stderr.write(`parrot: ${m}\n`)
@@ -103,9 +108,15 @@ async function serve(args: string[]) {
   const hostNode = HostLink.nodeOf()
   let acp: Provider[]
   let terminals: Provider[]
+  let addFake = !!values.fake
   try {
+    // On a Rookery host the feature's config adds to the options: rookeryd sets ROOKERY_CONFIG.
+    const rookery = rookeryConfig()
+    addFake ||= rookery.fake
     acp = (values.acp ?? []).map((spec) => new AcpProvider(acpAgent(spec)))
-    terminals = (values.terminal ?? []).map((spec) => new TerminalProvider(terminalAgent(spec), hostLink))
+    terminals = [...(values.terminal ?? []), ...rookery.terminals].map(
+      (spec) => new TerminalProvider(terminalAgent(spec), hostLink),
+    )
   } catch (e) {
     fail((e as Error).message)
   }
@@ -126,7 +137,7 @@ async function serve(args: string[]) {
       fail(`there is no provider ${id}; the ones there are: ${builtin.map((b) => b.id).join(", ")}, and fake`)
     providers.push(p)
   }
-  if ((values.fake || values["fake-transcripts"]) && !providers.includes(fake)) providers.push(fake)
+  if ((addFake || values["fake-transcripts"]) && !providers.includes(fake)) providers.push(fake)
   const stateDir =
     values["state-dir"] ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "parrot")
   const store = values.memory ? new MemoryStore() : new SqliteStore(join(stateDir, "parrot.db"))
