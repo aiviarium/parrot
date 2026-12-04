@@ -1,0 +1,803 @@
+// One session: its turns, items, queue and requests, the CLI that runs it, and the watchers that follow it.
+//
+// Every change gets the next sequence number of the session and goes to the store and to every watcher as
+// an event. A watcher that comes back with the last number it saw gets what changed since, read from the
+// sequence numbers the store keeps with each item and turn, so there is no event log to keep or trim.
+//
+// Control calls (prompt, interrupt, configure, stop, unqueue) run one at a time, in the order they came.
+// What the CLI reports arrives through a sink tied to one run of it, and is dropped once that run is over.
+import type {
+  Answer,
+  AnswerInput,
+  Delivery,
+  Event,
+  EventBody,
+  Item,
+  ItemBody,
+  ItemPage,
+  NativeRef,
+  Prompt,
+  PromptResult,
+  Request,
+  RequestBody,
+  Session,
+  Source,
+  Turn,
+  Usage,
+  Workspace,
+} from "@aiviarium/parrot-api"
+import { Channel } from "./channel"
+import { ParrotError } from "./errors"
+import { newId } from "./ids"
+import type { Binding, PromptPayload, Provider, Recorded, Settings, Sink, TurnEnd } from "./provider"
+import type { Store } from "./store"
+
+/** The longest tool or command output an item keeps. */
+export const OUTPUT_MAX = 64 * 1024
+/** How many live events a watcher may fall behind before it is ended. */
+export const WATCH_BACKLOG = 10_000
+const HISTORY_PAGE = 200
+
+export interface SessionContext {
+  provider: Provider
+  store: Store
+  now(): Date
+  log(message: string): void
+  workspace(path: string): Promise<Workspace>
+  /** The session's listing changed: list watchers hear of it. */
+  listed(session: SessionRuntime): void
+}
+
+interface Queued {
+  item: string
+  payload: PromptPayload
+}
+
+type Tombstone = { removed: string; seq: number }
+type Entry = Item | Tombstone
+const isItem = (e: Entry | undefined): e is Item => !!e && "body" in e
+
+export class SessionRuntime {
+  private entries: Map<string, Entry> | undefined
+  private turns: Map<string, { turn: Turn; seq: number }> | undefined
+  private current: Turn | undefined
+  private readonly queue: Queued[] = []
+  private readonly requests = new Map<string, { request: Request; seq: number }>()
+  private binding: Binding | undefined
+  private starting = false
+  private startingBinding: Promise<Binding> | undefined
+  /** Bumped whenever a run of the CLI or of a transcript reader ends, so their late reports are dropped. */
+  private run = 0
+  private follow: AbortController | undefined
+  private stopping = false
+  private lost = false
+  private readonly watchers = new Set<Channel<Event>>()
+  private chain: Promise<unknown> = Promise.resolve()
+  /** The session as last announced, without the fields that change with every event. */
+  private announced = ""
+
+  constructor(
+    public info: Session,
+    private readonly ctx: SessionContext,
+  ) {
+    this.announced = this.digest()
+  }
+
+  get id() {
+    return this.info.id
+  }
+
+  /** The session as it is now, a copy no later change touches. */
+  snapshot(): Session {
+    return structuredClone(this.info)
+  }
+
+  // ── control ──
+
+  prompt(prompt: Prompt, delivery: Delivery | number = "auto"): Promise<PromptResult> {
+    return this.serial(async () => {
+      this.load()
+      if (this.follow) this.stopFollowing()
+      const payload = payloadOf(prompt)
+      const id = newId("u")
+      const body = (state: "queued" | "sent" | "steered"): ItemBody => ({
+        variant: "user",
+        value: {
+          text: prompt.text,
+          attachments: payload.attachments.map((a) => ({
+            name: a.name,
+            contentType: a.contentType,
+            size: a.data.byteLength,
+          })),
+          context: payload.context,
+          state,
+        },
+      })
+      if (!this.info.title) this.info.title = titleOf(prompt.text)
+
+      if (!this.current) {
+        if (this.queue.length) {
+          // The queue was paused by an interrupt: the prompt joins its end, and the queue goes on.
+          this.putItem(id, body("queued"), { source: "runtime", turn: null })
+          this.queue.push({ item: id, payload })
+          this.info.queuePaused = false
+          this.refresh()
+          await this.startNext()
+          return { item: id, delivered: "queued" }
+        }
+        const turn = this.beginTurn(id)
+        this.putItem(id, body("sent"), { source: "runtime", turn: turn.id })
+        await this.send(payload)
+        return { item: id, delivered: "started", turn: turn.id }
+      }
+
+      const steers = (await this.features()).includes("steer")
+      if (delivery === "steer" || (delivery === "auto" && steers && this.binding)) {
+        if (!steers)
+          throw new ParrotError("unimplemented", `${this.info.provider} cannot steer a running turn`)
+        if (!this.binding) throw new ParrotError("failed_precondition", "the turn runs outside Parrot")
+        const turn = this.current.id
+        this.putItem(id, body("steered"), { source: "runtime", turn })
+        await this.binding.steer(payload)
+        return { item: id, delivered: "steered", turn }
+      }
+      this.putItem(id, body("queued"), { source: "runtime", turn: null })
+      if (delivery === "interrupt") {
+        this.queue.unshift({ item: id, payload })
+        this.info.queuePaused = false
+        this.refresh()
+        await this.interruptTurn()
+      } else {
+        this.queue.push({ item: id, payload })
+        this.refresh()
+      }
+      return { item: id, delivered: "queued" }
+    })
+  }
+
+  interrupt(): Promise<void> {
+    return this.serial(async () => {
+      if (!this.current) return
+      if (this.queue.length) this.info.queuePaused = true
+      this.refresh()
+      await this.interruptTurn()
+    })
+  }
+
+  configure(change: {
+    title?: string
+    model?: string
+    effort?: string
+    mode?: string
+    labels?: Record<string, string>
+  }): Promise<Session> {
+    return this.serial(async () => {
+      if (change.title !== undefined) this.info.title = change.title
+      if (change.labels) this.info.labels = { ...change.labels }
+      const settings: Settings = {}
+      for (const k of ["model", "effort", "mode"] as const) {
+        const v = change[k]
+        if (v !== undefined && v !== this.info[k]) settings[k] = this.info[k] = v
+      }
+      if (this.binding && Object.keys(settings).length) await this.binding.configure(settings)
+      this.refresh()
+      return this.snapshot()
+    })
+  }
+
+  stop(): Promise<Session> {
+    return this.serial(async () => {
+      if (this.follow) this.stopFollowing()
+      // A CLI still starting is dropped as soon as it is up.
+      this.run++
+      const b = this.binding
+      if (b) {
+        this.stopping = true
+        try {
+          await b.close()
+        } finally {
+          // The binding may end without telling its sink; end what it left the same way.
+          if (this.binding === b) this.ended(undefined)
+        }
+      }
+      this.refresh()
+      return this.snapshot()
+    })
+  }
+
+  unqueue(item: string): Promise<void> {
+    return this.serial(async () => {
+      this.load()
+      const i = this.queue.findIndex((q) => q.item === item)
+      if (i < 0) {
+        if (isItem(this.entries!.get(item)))
+          throw new ParrotError("failed_precondition", "the prompt was already sent")
+        throw new ParrotError("not_found", `item ${item} does not exist`)
+      }
+      this.queue.splice(i, 1)
+      if (!this.queue.length) this.info.queuePaused = false
+      this.patchItem(item, { state: "cancelled" })
+      this.refresh()
+    })
+  }
+
+  async answer(input: AnswerInput, principal: string): Promise<Request> {
+    const open = this.requests.get(input.request)
+    if (!open) throw new ParrotError("not_found", `request ${input.request} does not exist`)
+    if (open.request.status !== "open")
+      throw new ParrotError("aborted", `request ${input.request} is no longer open`)
+    const answer = answerFor(open.request.body, input)
+    const binding = this.binding
+    if (!binding) throw new ParrotError("failed_precondition", "the CLI that asked runs outside Parrot")
+    // The first answer wins: the request closes before the CLI hears of it.
+    const request: Request = {
+      ...open.request,
+      status: "answered",
+      answer,
+      ...(principal ? { answeredBy: principal } : {}),
+    }
+    this.putRequest(request)
+    this.refresh()
+    await binding.answer(request.id, answer)
+    return structuredClone(request)
+  }
+
+  /** Starts the CLI, if it does not run yet. */
+  ensureBinding(): Promise<Binding> {
+    if (this.binding) return Promise.resolve(this.binding)
+    if (this.startingBinding) return this.startingBinding
+    const run = ++this.run
+    this.starting = true
+    this.refresh()
+    this.startingBinding = (async () => {
+      try {
+        const b = await this.ctx.provider.start(
+          {
+            session: this.id,
+            cwd: this.info.workspace.path,
+            ...(this.info.model ? { model: this.info.model } : {}),
+            ...(this.info.effort ? { effort: this.info.effort } : {}),
+            ...(this.info.mode ? { mode: this.info.mode } : {}),
+            ...(this.info.native ? { resume: this.info.native } : {}),
+            options: { ...this.info.options },
+          },
+          this.sink(run, "native"),
+        )
+        if (run !== this.run) {
+          await b.close()
+          throw new ParrotError("aborted", "the session was stopped while its CLI started")
+        }
+        this.binding = b
+        this.info.live = true
+        this.lost = false
+        delete this.info.error
+        return b
+      } catch (e) {
+        if (e instanceof ParrotError) throw e
+        this.info.error = messageOf(e)
+        throw new ParrotError("failed_precondition", `${this.info.provider} did not start: ${messageOf(e)}`)
+      } finally {
+        this.starting = false
+        this.startingBinding = undefined
+        this.refresh()
+      }
+    })()
+    return this.startingBinding
+  }
+
+  /** Reads the provider's record of the session, and follows it while no CLI of this service runs it. */
+  async open(follow: boolean): Promise<Recorded> {
+    const provider = this.ctx.provider
+    if (!provider.open || !this.info.native)
+      throw new ParrotError("unimplemented", `${provider.id} cannot attach`)
+    this.load()
+    const run = ++this.run
+    const ac = new AbortController()
+    this.follow = ac
+    this.info.following = follow
+    try {
+      const rec = await provider.open(this.info.native, this.sink(run, "transcript"), {
+        follow,
+        signal: ac.signal,
+      })
+      if (!follow) this.follow = undefined
+      this.refresh()
+      return rec
+    } catch (e) {
+      this.stopFollowing()
+      throw e
+    }
+  }
+
+  get following() {
+    return !!this.follow
+  }
+
+  get live() {
+    return !!this.binding
+  }
+
+  /** Ends the CLI and the transcript reader, for a service that shuts down. */
+  async close() {
+    await this.stop().catch((e) => this.ctx.log(`session ${this.id}: ${messageOf(e)}`))
+    for (const w of this.watchers) w.end()
+  }
+
+  /** Ends every watcher, for a session that is removed. */
+  endWatchers() {
+    for (const w of this.watchers) w.end()
+  }
+
+  // ── reading ──
+
+  openRequests(): Request[] {
+    return [...this.requests.values()]
+      .filter((r) => r.request.status === "open")
+      .map((r) => structuredClone(r.request))
+  }
+
+  history(before: string | undefined, limit = HISTORY_PAGE): ItemPage {
+    this.load()
+    const items = [...this.entries!.values()].filter(isItem)
+    let end = items.length
+    if (before !== undefined) {
+      end = items.findIndex((i) => i.id === before)
+      if (end < 0) throw new ParrotError("not_found", `item ${before} does not exist`)
+    }
+    const start = Math.max(0, end - Math.max(1, limit))
+    return { items: items.slice(start, end).map((i) => structuredClone(i)), more: start > 0 }
+  }
+
+  /**
+   * The session's events: what changed after `after`, or everything without it, then synced, then what
+   * happens. Everything is read in this call, before it returns, so nothing is missed in between.
+   */
+  watch(after: number | undefined, signal: AbortSignal): AsyncIterable<Event> {
+    this.load()
+    const backlog: Event[] = []
+    const at = this.ctx.now()
+    const reset = after !== undefined && after > this.info.seq
+    const since = after === undefined || reset ? -1 : after
+    if (reset) backlog.push({ seq: 0, at, body: { variant: "reset", value: null } })
+    if (this.info.seq > since) backlog.push(this.event({ variant: "session", value: this.snapshot() }, at))
+    for (const t of this.turns!.values())
+      if (t.seq > since)
+        backlog.push({ seq: t.seq, at, body: { variant: "turn", value: structuredClone(t.turn) } })
+    for (const e of this.entries!.values()) {
+      if (isItem(e)) {
+        if (e.seq > since)
+          backlog.push({ seq: e.seq, at, body: { variant: "item", value: structuredClone(e) } })
+      } else if (e.seq > since && since >= 0)
+        backlog.push({ seq: e.seq, at, body: { variant: "removed", value: e.removed } })
+    }
+    for (const r of this.requests.values())
+      if (r.seq > since)
+        backlog.push({ seq: r.seq, at, body: { variant: "request", value: structuredClone(r.request) } })
+    backlog.push({ seq: 0, at, body: { variant: "synced", value: null } })
+
+    const ch: Channel<Event> = new Channel(WATCH_BACKLOG + backlog.length, () => this.watchers.delete(ch))
+    for (const e of backlog) ch.push(e)
+    this.watchers.add(ch)
+    if (signal.aborted) ch.end()
+    else signal.addEventListener("abort", () => ch.end(), { once: true })
+    return ch
+  }
+
+  // ── what the CLI reports ──
+
+  private sink(run: number, source: Source): Sink {
+    const live = () => run === this.run
+    return {
+      item: (id, body, o = {}) => {
+        if (live())
+          this.putItem(id, body, { source: o.source ?? source, parent: o.parent, streaming: o.streaming })
+      },
+      patch: (id, fields, o = {}) => {
+        if (live()) this.patchItem(id, fields, o.streaming)
+      },
+      delta: (id, field, text) => {
+        if (live()) this.delta(id, field, text)
+      },
+      removed: (id) => {
+        if (live()) this.removeItem(id)
+      },
+      request: (id, body, o = {}) => {
+        if (live()) this.openRequest(id, body, o.item)
+      },
+      withdrawn: (id) => {
+        if (live()) this.closeRequest(id)
+      },
+      turnStarted: (key) => {
+        if (live() && !this.current) this.beginTurn(undefined, key)
+      },
+      turnEnded: (end) => {
+        if (live()) this.endTurn(end)
+      },
+      usage: (u) => {
+        if (!live()) return
+        this.info.usage = { ...u }
+        this.refresh()
+      },
+      native: (ref) => {
+        if (!live()) return
+        this.info.native = { ...ref }
+        this.refresh()
+      },
+      settings: (s) => {
+        if (!live()) return
+        for (const k of ["model", "effort", "mode"] as const) if (s[k] !== undefined) this.info[k] = s[k]
+        this.refresh()
+      },
+      exited: (error) => {
+        if (live() && source === "native") this.ended(error)
+      },
+    }
+  }
+
+  private ended(error: string | undefined) {
+    this.run++
+    this.binding = undefined
+    this.info.live = false
+    this.lost = !this.stopping && !error
+    this.stopping = false
+    if (error) this.info.error = error
+    if (this.current) this.endTurn({ status: "failed", error: error ?? "the CLI ended" })
+    for (const r of this.requests.values()) if (r.request.status === "open") this.closeRequest(r.request.id)
+    this.refresh()
+  }
+
+  // ── turns ──
+
+  private beginTurn(prompt: string | undefined, key?: string): Turn {
+    this.load()
+    const id = key ? `t-${key}` : newId("t")
+    const turn: Turn = {
+      id,
+      session: this.id,
+      status: "running",
+      startedAt: this.turns!.get(id)?.turn.startedAt ?? this.ctx.now(),
+      ...(prompt ? { prompt } : {}),
+    }
+    this.current = turn
+    this.putTurn(turn)
+    this.info.turn = turn.id
+    this.refresh()
+    return turn
+  }
+
+  private endTurn(end: TurnEnd) {
+    const cur = this.current
+    if (!cur) return
+    const turn: Turn = {
+      ...cur,
+      status: end.status,
+      endedAt: this.ctx.now(),
+      ...(end.stop ? { stop: end.stop } : {}),
+      ...(end.error ? { error: end.error } : {}),
+      ...(end.usage ? { usage: { ...end.usage } } : {}),
+    }
+    this.current = undefined
+    delete this.info.turn
+    this.putTurn(turn)
+    for (const r of this.requests.values())
+      if (r.request.status === "open" && r.request.turn === turn.id) this.closeRequest(r.request.id)
+    // A streaming item its turn left open is as complete as it will get.
+    for (const e of this.entries!.values())
+      if (isItem(e) && e.turn === turn.id && e.streaming) this.patchItem(e.id, {}, false)
+    this.refresh()
+    void this.refreshWorkspace()
+    if (this.queue.length && !this.info.queuePaused) void this.serial(() => this.startNext())
+  }
+
+  private async startNext() {
+    if (this.current || this.info.queuePaused) return
+    const next = this.queue.shift()
+    if (!next) return
+    const turn = this.beginTurn(next.item)
+    this.patchItem(next.item, { state: "sent" }, undefined, turn.id)
+    try {
+      await this.send(next.payload)
+    } catch (e) {
+      this.ctx.log(`session ${this.id}: a queued prompt failed: ${messageOf(e)}`)
+    }
+  }
+
+  /** Sends the prompt of the turn that just began, starting the CLI first when it is not running. */
+  private async send(payload: PromptPayload) {
+    try {
+      const b = await this.ensureBinding()
+      await b.send(payload)
+    } catch (e) {
+      this.endTurn({ status: "failed", error: messageOf(e) })
+      throw e
+    }
+  }
+
+  private async interruptTurn() {
+    if (!this.current) return
+    if (!this.binding) throw new ParrotError("failed_precondition", "the turn runs outside Parrot")
+    if (!(await this.features()).includes("interrupt"))
+      throw new ParrotError("unimplemented", `${this.info.provider} cannot interrupt a turn`)
+    await this.binding.interrupt()
+  }
+
+  // ── items ──
+
+  private putItem(
+    id: string,
+    body: ItemBody,
+    o: { source?: Source; parent?: string; streaming?: boolean; turn?: string | null },
+  ) {
+    this.load()
+    const prev = this.entries!.get(id)
+    const old = isItem(prev) ? prev : undefined
+    const turn = o.turn === null ? undefined : (o.turn ?? old?.turn ?? this.current?.id)
+    const parent = o.parent ?? old?.parent
+    const item: Item = {
+      id,
+      session: this.id,
+      ...(turn ? { turn } : {}),
+      ...(parent ? { parent } : {}),
+      source: o.source ?? old?.source ?? "native",
+      at: old?.at ?? this.ctx.now(),
+      streaming: o.streaming ?? false,
+      seq: this.nextSeq(),
+      body: capped(body),
+    }
+    this.entries!.set(id, item)
+    this.ctx.store.putItem(item)
+    this.emit({ variant: "item", value: item })
+  }
+
+  private patchItem(id: string, fields: Record<string, unknown>, streaming?: boolean, turn?: string) {
+    const old = this.entries?.get(id)
+    if (!isItem(old)) return this.ctx.log(`session ${this.id}: a change to item ${id}, which does not exist`)
+    const body = {
+      variant: old.body.variant,
+      value: { ...(old.body.value as object), ...fields },
+    } as ItemBody
+    this.putItem(id, body, { streaming: streaming ?? old.streaming, ...(turn ? { turn } : {}) })
+  }
+
+  private delta(id: string, field: "text" | "output", text: string) {
+    const old = this.entries?.get(id)
+    if (!isItem(old)) return this.ctx.log(`session ${this.id}: text for item ${id}, which does not exist`)
+    const value = old.body.value as Record<string, unknown>
+    const had = typeof value[field] === "string" ? (value[field] as string) : ""
+    if (field === "output" && had.length >= OUTPUT_MAX) return
+    const item: Item = {
+      ...old,
+      seq: this.nextSeq(),
+      body: capped({ variant: old.body.variant, value: { ...value, [field]: had + text } } as ItemBody),
+    }
+    this.entries!.set(id, item)
+    this.ctx.store.putItem(item)
+    this.emit({ variant: "delta", value: { item: id, field, text } })
+  }
+
+  private removeItem(id: string) {
+    if (!isItem(this.entries?.get(id))) return
+    const seq = this.nextSeq()
+    this.entries!.set(id, { removed: id, seq })
+    this.ctx.store.removeItem(this.id, id, seq)
+    this.emit({ variant: "removed", value: id })
+  }
+
+  // ── requests ──
+
+  private openRequest(id: string, body: RequestBody, item: string | undefined) {
+    this.putRequest({
+      id,
+      session: this.id,
+      ...(this.current ? { turn: this.current.id } : {}),
+      ...(item ? { item } : {}),
+      status: "open",
+      createdAt: this.ctx.now(),
+      body,
+    })
+    this.refresh()
+  }
+
+  private closeRequest(id: string) {
+    const r = this.requests.get(id)?.request
+    if (r?.status !== "open") return
+    this.putRequest({ ...r, status: "cancelled" })
+    this.refresh()
+  }
+
+  private putRequest(request: Request) {
+    const seq = this.nextSeq()
+    this.requests.set(request.id, { request, seq })
+    this.emit({ variant: "request", value: request })
+  }
+
+  // ── bookkeeping ──
+
+  private putTurn(turn: Turn) {
+    const seq = this.nextSeq()
+    this.turns!.set(turn.id, { turn, seq })
+    this.ctx.store.putTurn(turn, seq)
+    this.emit({ variant: "turn", value: turn })
+  }
+
+  /** Reads the session's items and turns from the store the first time they are needed. */
+  private load() {
+    if (this.entries) return
+    this.entries = new Map()
+    for (const s of this.ctx.store.items(this.id)) {
+      if ("item" in s) this.entries.set(s.item.id, s.item)
+      else this.entries.set(s.removed, s)
+      this.info.seq = Math.max(this.info.seq, "item" in s ? s.item.seq : s.seq)
+    }
+    this.turns = new Map()
+    for (const t of this.ctx.store.turns(this.id)) {
+      this.turns.set(t.turn.id, t)
+      this.info.seq = Math.max(this.info.seq, t.seq)
+    }
+    // A turn that ran when the service last stopped ended with it.
+    for (const t of this.turns.values())
+      if (t.turn.status === "running" && t.turn.id !== this.current?.id)
+        this.putTurn({ ...t.turn, status: "failed", endedAt: this.ctx.now(), error: "the service stopped" })
+  }
+
+  private nextSeq() {
+    // A restored session's items may be ahead of the seq its record holds.
+    this.load()
+    this.info.seq += 1
+    this.info.updatedAt = this.ctx.now()
+    return this.info.seq
+  }
+
+  private event(body: EventBody, at = this.ctx.now()): Event {
+    return { seq: this.info.seq, at, body }
+  }
+
+  private emit(body: EventBody) {
+    if (!this.watchers.size) return
+    const e = this.event(body)
+    for (const w of this.watchers) w.push(e)
+  }
+
+  /** Brings the session's derived fields up to date, and announces it when anything worth showing changed. */
+  refresh() {
+    const info = this.info
+    info.queued = this.queue.length
+    if (!info.queued) info.queuePaused = false
+    info.requests = [...this.requests.values()].filter((r) => r.request.status === "open").length
+    info.live = !!this.binding
+    info.following = !!this.follow
+    info.state = this.starting
+      ? "starting"
+      : this.current
+        ? info.requests
+          ? "waiting"
+          : "running"
+        : this.binding || this.follow
+          ? "idle"
+          : this.lost
+            ? "lost"
+            : "stopped"
+    const digest = this.digest()
+    if (digest === this.announced) return
+    this.announced = digest
+    this.nextSeq()
+    this.ctx.store.putSession(info)
+    this.emit({ variant: "session", value: this.snapshot() })
+    this.ctx.listed(this)
+  }
+
+  private digest() {
+    const { seq: _seq, updatedAt: _updatedAt, ...rest } = this.info
+    return JSON.stringify(rest)
+  }
+
+  private async refreshWorkspace() {
+    const ws = await this.ctx.workspace(this.info.workspace.path)
+    if (JSON.stringify(ws) === JSON.stringify(this.info.workspace)) return
+    this.info.workspace = ws
+    this.refresh()
+  }
+
+  private async features() {
+    return (await this.ctx.provider.info()).features
+  }
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(fn, fn)
+    this.chain = p.catch(() => {})
+    return p
+  }
+
+  private stopFollowing() {
+    this.follow?.abort()
+    this.follow = undefined
+    this.run++
+    // A turn the transcript showed running is no longer watched.
+    if (this.current && !this.binding) this.endTurn({ status: "interrupted", stop: "detached" })
+    this.refresh()
+  }
+
+  /** Marks a restored session as not running anything, as it is after a restart. */
+  restored() {
+    this.info.live = false
+    this.info.following = false
+    this.info.queued = 0
+    this.info.queuePaused = false
+    this.info.requests = 0
+    delete this.info.turn
+    this.info.state = "stopped"
+    this.announced = this.digest()
+  }
+
+  /** Updates fields that attaching found, such as the workspace, and announces them. */
+  update(fields: Partial<Pick<Session, "title" | "workspace" | "native">>) {
+    Object.assign(this.info, fields)
+    this.refresh()
+  }
+}
+
+function payloadOf(p: Prompt): PromptPayload {
+  return {
+    text: p.text,
+    attachments: (p.attachments ?? []).map((a) => ({
+      name: a.name,
+      contentType: a.contentType,
+      data: a.data,
+    })),
+    context: (p.context ?? []).map((c) => ({
+      uri: c.uri,
+      ...(c.title ? { title: c.title } : {}),
+      text: c.text,
+    })),
+  }
+}
+
+/** A title from the first line of a prompt. */
+export function titleOf(text: string): string {
+  const line = text.trim().split("\n")[0]!.trim()
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+/** The body with long outputs cut. */
+function capped(body: ItemBody): ItemBody {
+  const v = body.value as { output?: unknown } | null
+  if (v && typeof v.output === "string" && v.output.length > OUTPUT_MAX)
+    return { variant: body.variant, value: { ...v, output: v.output.slice(0, OUTPUT_MAX) } } as ItemBody
+  return body
+}
+
+/** The answer an input gives a request, or invalid_argument when it does not fit the request. */
+function answerFor(body: RequestBody, input: AnswerInput): Answer {
+  const answers = input.answers ?? []
+  const answer: Answer = {
+    ...(input.choice ? { choice: input.choice } : {}),
+    answers,
+    ...(input.text !== undefined ? { text: input.text } : {}),
+  }
+  const bad = (why: string) => new ParrotError("invalid_argument", why)
+  switch (body.variant) {
+    case "approval":
+      if (!input.choice || !body.value.choices.some((c) => c.id === input.choice))
+        throw bad(`choose one of ${body.value.choices.map((c) => c.id).join(", ")}`)
+      return answer
+    case "question": {
+      const ids = new Set(body.value.questions.map((q) => q.id))
+      for (const a of answers) if (!ids.has(a.question)) throw bad(`there is no question ${a.question}`)
+      if (!answers.length && !input.text) throw bad("answer the questions, or send text")
+      return answer
+    }
+    case "input":
+    case "auth":
+      if (input.text === undefined && !input.choice) throw bad("send text")
+      return answer
+    default:
+      if (input.text === undefined) throw bad("send text")
+      return answer
+  }
+}
+
+export function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+export type { NativeRef, Usage }

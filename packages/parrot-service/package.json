@@ -1,0 +1,33 @@
+{
+  "name": "@aiviarium/parrot-service",
+  "version": "0.1.0",
+  "description": "The Parrot service: coding agents on one machine as a parrot.agents facet of a Sparrow node",
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aiviarium/parrot",
+    "directory": "packages/parrot-service"
+  },
+  "bin": {
+    "parrot": "src/cli.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@aiviarium/parrot-api": "workspace:*",
+    "@aiviarium/sparrow": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "7.0.2"
+  }
+}
