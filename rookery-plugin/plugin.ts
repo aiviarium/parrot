@@ -5,7 +5,7 @@ import { definePlugin, feature, t, ui } from "@rookery/sdk"
 // The commit of the Parrot repository that hosts run unless a profile sets another ref. A new version of Parrot
 // reaches hosts by changing this with the plugin's version in plugin.json, so an apply never runs code that
 // merged after the plugin was released. A profile that sets ref to a branch such as main follows it instead.
-const PARROT_REF = "4e93d2a0c5742052dbf650dcd8cfd750eac455c7"
+const PARROT_REF = "955ea66f1c7ea52d7ee151f2dd7b9a5ea9938b34"
 
 export default definePlugin({
   features: [
