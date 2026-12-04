@@ -42,6 +42,7 @@ The service writes its log to standard error. On `--stdio`, standard output belo
 | --- | --- |
 | `PARROT_HUB_CREDENTIAL` | The node's link credential, when `--credential-file` is not given |
 | `XDG_STATE_HOME` | Where the state directory goes |
+| `ROOKERY_CONFIG` | The feature's config on a Rookery host, as a JSON object, which rookeryd sets. `terminals`, a list of `ID=COMMAND`, adds to `--terminal`, and `fake`, when true, adds the fake provider. Other fields are ignored |
 | `ROOKERY_NODE` | The Rookery host's node, such as `host.web-1`, which rookeryd sets for a service it starts. `--terminal` calls the host's terminals through it |
 
 ## State

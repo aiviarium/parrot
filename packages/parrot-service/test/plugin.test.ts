@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import plugin from "../../../rookery-plugin/plugin"
+import { rookeryConfig } from "../src/rookery-config"
 
 const dir = join(import.meta.dir, "../../../rookery-plugin")
 const read = (f: string) => readFileSync(join(dir, f))
@@ -12,7 +13,7 @@ describe("the Rookery plugin", () => {
   const feature = plugin.features?.find((f) => f.id === "service")
 
   test("runs the service on the host's pipe and publishes its facet", () => {
-    expect(feature?.service).toEqual({ command: ["/usr/local/bin/parrot-service"], facets: ["parrot"] })
+    expect(feature?.service?.facets).toEqual(["parrot"])
     // The service's own default for --stdio is the name the plugin publishes.
     expect(readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf8")).toContain(`values.facet ?? "parrot"`)
   })
@@ -40,18 +41,20 @@ describe("the Rookery plugin", () => {
     expect(tasks).toContain("runuser")
   })
 
-  test("the command it writes passes only flags the service has", () => {
-    const template = read("templates/parrot-service.j2").toString()
-    const cli = readFileSync(join(import.meta.dir, "../src/cli.ts"), "utf8")
-    for (const flag of template.match(/--[a-z-]+/g) ?? []) expect(cli).toContain(`${flag} `)
-    // Each config field the template reads is one the feature declares.
+  test("reads the feature's config in the service, with a field for each one the feature declares", () => {
     const declared = [
       ...read("plugin.ts")
         .toString()
         .matchAll(/^ {8}(\w+): ui\(/gm),
     ].map((m) => m[1])
     expect(declared).toEqual(["ref", "terminals", "fake"])
-    for (const v of template.match(/rookery_parrot_\w+/g) ?? [])
-      expect(declared).toContain(v.replace("rookery_parrot_", ""))
+    // ref is for the install; the service reads the others.
+    const source = readFileSync(join(import.meta.dir, "../src/rookery-config.ts"), "utf8")
+    for (const field of declared.filter((f) => f !== "ref")) expect(source).toContain(field)
+    expect(feature?.service?.command.slice(-2)).toEqual(["serve", "--stdio"])
+    const config = rookeryConfig({
+      ROOKERY_CONFIG: JSON.stringify({ ref: "x", terminals: ["a=b"], fake: true }),
+    })
+    expect(config).toEqual({ terminals: ["a=b"], fake: true })
   })
 })

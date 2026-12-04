@@ -94,19 +94,14 @@
         state: directory
         owner: root
         recurse: true
-# A version of Parrot from before the terminal provider fails to start with --terminal, so say it here.
-- name: Check the version has the terminal provider
-  ansible.builtin.command: grep -q -e --terminal /opt/parrot/packages/parrot-service/src/cli.ts
-  when: rookery_parrot_terminals | length > 0
+# A version of Parrot from before the service read ROOKERY_CONFIG ignores terminals and fake, so say it here.
+- name: Check the version reads the feature's config
+  ansible.builtin.command: grep -q -e ROOKERY_CONFIG /opt/parrot/packages/parrot-service/src/rookery-config.ts
+  when: rookery_parrot_terminals | length > 0 or rookery_parrot_fake | bool
   changed_when: false
   failed_when: false
-  register: rookery_parrot_terminal_support
-- name: Refuse terminals the version can't run
+  register: rookery_parrot_config_support
+- name: Refuse a config the version can't read
   ansible.builtin.fail:
-    msg: "Parrot at {{ rookery_parrot_ref }} has no --terminal option. Set the feature's ref to a newer commit, or leave terminals empty."
-  when: rookery_parrot_terminals | length > 0 and rookery_parrot_terminal_support.rc != 0
-- name: Write the service's command
-  ansible.builtin.template:
-    src: "{{ rookery_plugin_dir }}/templates/parrot-service.j2"
-    dest: /usr/local/bin/parrot-service
-    mode: "0755"
+    msg: "Parrot at {{ rookery_parrot_ref }} does not read the feature's config, so terminals and fake would do nothing. Set the feature's ref to a newer commit, or leave both unset."
+  when: (rookery_parrot_terminals | length > 0 or rookery_parrot_fake | bool) and rookery_parrot_config_support.rc != 0
