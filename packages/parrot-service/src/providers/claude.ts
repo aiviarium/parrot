@@ -7,7 +7,7 @@ import { basename, join } from "node:path"
 import { type ClaudeOffer, ClaudeProtocol, INHERITED } from "@aiviarium/parrot-agents/claude"
 import { ClaudeTranscript } from "@aiviarium/parrot-agents/claude-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
-import { agentKeys } from "../agent-keys"
+import { agentKeys, clearAgentKey, setAgentKey } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -20,7 +20,7 @@ import type {
   StartOptions,
   TurnEnd,
 } from "../provider"
-import { firstUrl, runLogin, runShort, type SignInFlow } from "../signin"
+import { askKey, firstUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 import { headLines, older, QUIET, versionOf, within } from "./records"
 
@@ -87,6 +87,14 @@ const OLD_MODES: Choice[] = [
 ]
 
 /** Claude Code's folder name for a working directory. */
+const SIGN_IN_METHODS = [
+  { id: "account", label: "Claude account", help: "Open a page, sign in, and paste the code it shows" },
+  { id: "key", label: "Anthropic API key", help: "Paste a key from the Anthropic Console" },
+]
+
+const KEY_TEXT =
+  "Paste an Anthropic API key. It stays on this machine, in a file only the agent account can read."
+
 export const projectFolder = (cwd: string) => cwd.replace(/[^a-zA-Z0-9]/g, "-")
 
 export class ClaudeProvider implements Provider {
@@ -101,11 +109,16 @@ export class ClaudeProvider implements Provider {
     this.configDir = o.configDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude")
   }
 
+  /** Where the API key file is looked for: the service's environment, and what the provider was given. */
+  private keyEnv(): Record<string, string | undefined> {
+    return { ...process.env, ...this.o.env }
+  }
+
   /** The environment the CLI runs in: ours without a parent Claude Code's markers, and the config folder. */
   env(): Record<string, string | undefined> {
     const env: Record<string, string | undefined> = {
       ...process.env,
-      ...agentKeys(),
+      ...agentKeys(this.keyEnv()),
       ...this.o.env,
       CLAUDE_CONFIG_DIR: this.configDir,
     }
@@ -132,6 +145,9 @@ export class ClaudeProvider implements Provider {
     const base = await this.probed.info
     return {
       ...base,
+      ...(base.status === "missing" || base.status === "unsupported"
+        ? {}
+        : { signInMethods: SIGN_IN_METHODS }),
       models: this.offer.models ?? base.models,
       commands: this.offer.commands ?? base.commands,
     }
@@ -170,7 +186,9 @@ export class ClaudeProvider implements Provider {
       }
     if (older(parts, [2, 1, 300])) info.modes = OLD_MODES
     const env = this.env()
-    if (!env.ANTHROPIC_API_KEY && !env.CLAUDE_CODE_OAUTH_TOKEN) {
+    if (env.ANTHROPIC_API_KEY) info.credential = "apiKey"
+    else if (env.CLAUDE_CODE_OAUTH_TOKEN) info.credential = "account"
+    else {
       // Only `loggedIn` is read, so the account's details stay out of the service.
       const a = await probe([...this.command, "auth", "status", "--json"], env)
       let loggedIn: unknown
@@ -179,16 +197,28 @@ export class ClaudeProvider implements Provider {
           loggedIn = JSON.parse(a.stdout).loggedIn
         } catch {}
       if (loggedIn === false)
-        return { ...info, status: "signedOut", detail: "Claude Code is not signed in: run claude to sign in" }
+        return {
+          ...info,
+          status: "signedOut",
+          detail: "Claude Code is not signed in: sign in through Providers.signIn",
+        }
+      if (loggedIn === true) info.credential = "account"
     }
     return info
   }
 
   /**
-   * Runs `claude auth login`: it prints the page to open and waits for the code that page shows, which goes to
-   * its standard input.
+   * Signs in with an API key, which the service keeps for the account it runs as and gives to the CLI in its
+   * environment, or with an account: `claude auth login` prints the page to open and waits for the code that
+   * page shows, which goes to its standard input.
    */
-  async signIn(flow: SignInFlow, signal: AbortSignal) {
+  async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+    if (method === "key") {
+      setAgentKey("ANTHROPIC_API_KEY", await askKey(flow, KEY_TEXT), this.keyEnv())
+      return
+    }
+    // A key in the environment would be used instead of the account the person is about to sign in to.
+    clearAgentKey("ANTHROPIC_API_KEY", this.keyEnv())
     await runLogin({
       command: [...this.command, "auth", "login"],
       env: this.env(),
@@ -204,7 +234,11 @@ export class ClaudeProvider implements Provider {
   }
 
   async signOut() {
-    await runShort([...this.command, "auth", "logout"], this.env())
+    const hadKey = clearAgentKey("ANTHROPIC_API_KEY", this.keyEnv())
+    // A CLI that was signed in with a key only has no account to sign out of, and may say so.
+    await runShort([...this.command, "auth", "logout"], this.env()).catch((e) => {
+      if (!hadKey) throw e
+    })
   }
 
   /** What a running CLI said it offers, which every later listing shows. */

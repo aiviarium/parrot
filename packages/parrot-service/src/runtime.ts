@@ -143,6 +143,7 @@ export class Runtime {
             ...(info.code ? { code: info.code } : {}),
           },
           expectsCode,
+          ...(info.secret ? { secret: true } : {}),
         },
       })
       return id

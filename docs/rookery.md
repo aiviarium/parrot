@@ -79,21 +79,7 @@ The CLIs track their latest releases rather than a pinned version:
 
 The feature also brings terminal profiles for `opencode`, `pi` and `gemini` in `/etc/rookery/tui.d`, beside Rookery's built-in profiles for Claude Code and Codex.
 
-Install puts the binaries in place without credentials. Sign each CLI in as the agent account after the apply, before starting sessions with it, or give the feature an API key.
-
-#### API keys
-
-Three optional fields of the feature take a key to use instead of signing in. They are `secret` fields: the hub seals them, no read of the profile returns them, and the host receives them only while an apply runs.
-
-| Config | For | Where the host keeps it |
-| --- | --- | --- |
-| `anthropic_api_key` | Claude Code, opencode, Pi | `ANTHROPIC_API_KEY` in `~/.config/parrot/agents.env` |
-| `openai_api_key` | Codex, opencode, Pi | Codex's own store, through `codex login --with-api-key` on its standard input; `OPENAI_API_KEY` in `agents.env` for the others |
-| `gemini_api_key` | Gemini CLI, Pi | `GEMINI_API_KEY` in `agents.env` |
-
-`agents.env` belongs to the agent account, mode 0600, in a folder of mode 0700. The service reads it each time it starts a CLI, so a key set by an apply reaches the next session without a restart. It ignores the file if others can read it. A key set in the service's own environment wins over the file. No key is in a command's arguments, a log or a diff: every task that reads one sets `no_log`. A key may have no spaces or line breaks.
-
-Give a key with `rookery profile set HOST --keep --feature parrot/agents --secret parrot/agents:anthropic_api_key`, which reads it from standard input or asks for it. A write that leaves it out keeps it, and `--clear-secret` removes it: the next apply deletes the file, or signs Codex out of the key it was given. A key in the profile is applied every time, so it replaces what a later sign-in to Codex stored.
+Install puts the binaries in place without credentials. Sign each CLI in as the agent account after the apply, before starting sessions with it: a client does that through `Providers.signIn`, with an account or an API key. See [Signing in](providers.md#signing-in).
 
 ## Agents in terminals
 

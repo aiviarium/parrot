@@ -2,8 +2,8 @@
 // (a page and a code to enter, a code to paste back, the provider's new status, sign-out), and the Claude Code and
 // Codex drivers run the same flow against the fake CLIs, which sign in and out in a state file.
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { AgentsClient, type SignInEvent } from "@aiviarium/parrot-api"
 import { MetaKeys, memPair, Session } from "@aiviarium/sparrow"
 import type { ParrotError } from "../src/errors"
@@ -203,7 +203,7 @@ describe("signing in to Claude Code", () => {
   test("opens the page, takes the pasted code on stdin, and is ready after; signing out undoes it", async () => {
     const { runtime, state } = claude()
     expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
-    const flow = new Flow(runtime.signIn({ provider: "claude" }, new AbortController().signal))
+    const flow = signIn(runtime, "claude", "account")
     const step = await flow.step()
     expect(step).toMatchObject({ expectsCode: true })
     expect(step.auth.url).toBe("https://example.com/fake-claude/oauth/authorize?code=true")
@@ -217,7 +217,7 @@ describe("signing in to Claude Code", () => {
 
   test("a code the CLI refuses fails the sign-in with what the CLI said, with the code redacted", async () => {
     const { runtime, state } = claude()
-    const flow = new Flow(runtime.signIn({ provider: "claude" }, new AbortController().signal))
+    const flow = signIn(runtime, "claude", "account")
     const step = await flow.step()
     await runtime.answerSignIn({ provider: "claude", step: step.id, code: "wrong-secret-code" })
     const e = (await flow.next().catch((x: ParrotError) => x)) as ParrotError
@@ -232,7 +232,8 @@ describe("signing in to Claude Code", () => {
     const { runtime } = runtimeWith([
       new ClaudeProvider({ command: [join(folder(), "no-claude")], configDir: folder() }),
     ])
-    const flow = new Flow(runtime.signIn({ provider: "claude" }, new AbortController().signal))
+    // A CLI that is not there lists no ways to sign in, so the sign-in names none.
+    const flow = signIn(runtime, "claude")
     const e = (await flow.next().catch((x: ParrotError) => x)) as ParrotError
     expect(e.code).toBe("failed_precondition")
     expect(e.message).toContain("no-claude")
@@ -249,7 +250,7 @@ describe("signing in to Codex", () => {
     })
     const { runtime } = runtimeWith([provider])
     expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
-    const flow = new Flow(runtime.signIn({ provider: "codex" }, new AbortController().signal))
+    const flow = signIn(runtime, "codex", "account")
     const step = await flow.step()
     expect(step.expectsCode).toBe(false)
     expect(step.auth).toMatchObject({ url: "https://example.com/fake-codex/device", code: "FAKE-12345" })
@@ -272,6 +273,7 @@ const signIn = (
 
 describe("the ways to sign in", () => {
   test("a provider that lists some takes one of them, and one that lists none takes none", async () => {
+    const fake = setup({ fake: { signedOut: true } })
     const agentDir = folder()
     const { runtime } = runtimeWith([
       new PiProvider({ command: [process.execPath, FAKE_PI], agentDir, env: { FAKE_PI_NEEDS_AUTH: "1" } }),
@@ -282,20 +284,29 @@ describe("the ways to sign in", () => {
       }),
     ])
     const [pi, claude] = await runtime.listProviders()
-    expect(pi!.signInMethods!.map((m) => m.id)).toEqual(["anthropic", "openai-codex", "openai", "openrouter"])
+    expect(pi!.signInMethods!.map((m) => m.id)).toEqual([
+      "anthropic",
+      "openai-codex",
+      "openai",
+      "openrouter",
+      "anthropic/key",
+      "openai/key",
+      "openrouter/key",
+    ])
     expect(pi!.signInMethods![0]).toMatchObject({ label: "Anthropic (Claude)" })
-    expect(claude!.signInMethods).toBeUndefined()
+    expect(claude!.signInMethods!.map((m) => m.id)).toEqual(["account", "key"])
+    expect((await fake.runtime.listProviders())[0]!.signInMethods).toBeUndefined()
 
     const none = await signIn(runtime, "pi")
       .next()
       .catch((e: ParrotError) => e)
     expect(none).toMatchObject({ code: "failed_precondition" })
-    expect((none as Error).message).toContain("anthropic, openai-codex, openai, openrouter")
+    expect((none as Error).message).toContain("anthropic, openai-codex, openai, openrouter, anthropic/key")
     const unknown = await signIn(runtime, "pi", "nope")
       .next()
       .catch((e: ParrotError) => e)
     expect(unknown).toMatchObject({ code: "failed_precondition" })
-    const extra = await signIn(runtime, "claude", "anthropic")
+    const extra = await signIn(fake.runtime, "fake", "anthropic")
       .next()
       .catch((e: ParrotError) => e)
     expect(extra).toMatchObject({ code: "failed_precondition" })
@@ -384,7 +395,12 @@ describe("signing in to opencode", () => {
 
   test("lists the ways that work without a terminal of one's own", async () => {
     const [p] = await opencode().runtime.listProviders()
-    expect(p!.signInMethods!.map((m) => m.id)).toEqual(["openai/chatgpt-headless", "github-copilot/device"])
+    expect(p!.signInMethods!.map((m) => m.id)).toEqual([
+      "openai/chatgpt-headless",
+      "github-copilot/device",
+      "anthropic/key",
+      "openai/key",
+    ])
   })
 
   test("with ChatGPT: the page and the code to enter there; signing out removes it", async () => {
@@ -406,5 +422,229 @@ describe("signing in to opencode", () => {
     expect(step.auth.code).toBe("FAKE-12345")
     expect(await flow.next()).toMatchObject({ variant: "finished" })
     expect(stored(home)).toMatchObject([{ integration: "github-copilot", method: "device" }])
+  })
+})
+
+// A made-up key. What the CLIs and the files hold is checked against it, and so is everything the service says.
+const KEY = "sk-made-up-0123456789"
+
+/** Every place a key could leak to: what the client is told, and what an error says. */
+const leaks = (flow: Flow) => JSON.stringify(flow.events).includes(KEY)
+
+/** Signs in with an API key: the step that asks for it takes a secret and nothing else. */
+async function giveKey(runtime: ReturnType<typeof runtimeWith>["runtime"], flow: Flow, provider: string) {
+  const step = await flow.step()
+  expect(step).toMatchObject({ expectsCode: true, secret: true })
+  expect(step.auth.url).toBeUndefined()
+  await runtime.answerSignIn({ provider, step: step.id, code: `${KEY}\n` })
+}
+
+describe("signing in with an API key", () => {
+  test("asks for a secret, and the provider says it is signed in by key until it is signed out", async () => {
+    const { runtime, fake } = setup({ fake: { signedOut: true, keySignIn: true } })
+    const flow = signIn(runtime, "fake", "key")
+    await giveKey(runtime, flow, "fake")
+    expect(await flow.next()).toMatchObject({
+      variant: "finished",
+      value: { id: "fake", status: "ready", credential: "apiKey" },
+    })
+    expect(fake.key).toBe(KEY)
+    expect(leaks(flow)).toBe(false)
+    expect(await runtime.signOut("fake")).toMatchObject({ status: "signedOut" })
+    expect((await runtime.listProviders())[0]!.credential).toBeUndefined()
+    expect(fake.key).toBeUndefined()
+  })
+
+  test("signing in with the account says so", async () => {
+    const { runtime } = setup({ fake: { signedOut: true, keySignIn: true } })
+    const flow = signIn(runtime, "fake", "account")
+    await flow.step()
+    const paste = await flow.step()
+    await runtime.answerSignIn({ provider: "fake", step: paste.id, code: FAKE_SIGN_IN.paste })
+    expect(await flow.next()).toMatchObject({ value: { credential: "account" } })
+  })
+
+  test("a key that is not one word fails the sign-in without saying what it was", async () => {
+    const { runtime, fake } = setup({ fake: { signedOut: true, keySignIn: true } })
+    const flow = signIn(runtime, "fake", "key")
+    const step = await flow.step()
+    await runtime.answerSignIn({ provider: "fake", step: step.id, code: "sk-made up\nline" })
+    const e = (await flow.next().catch((x: ParrotError) => x)) as ParrotError
+    expect(e.code).toBe("failed_precondition")
+    expect(e.message).toContain("an API key is one word")
+    expect(e.message).not.toContain("made up")
+    expect(fake.key).toBeUndefined()
+  })
+
+  test("a client that signs in over Sparrow sends the key as an answer, and sees it nowhere", async () => {
+    const { runtime } = setup({ fake: { signedOut: true, keySignIn: true } })
+    const [nodeEnd, hubEnd] = memPair({ lingerMs: 10 })
+    const accepted = Session.accept(hubEnd, { authenticate: () => "node:host.studio" })
+    const node = await serveConn(nodeEnd, runtime, "host.studio.parrot", {
+      scheme: "link",
+      credentials: "test-link",
+    })
+    const hub = await accepted
+    const client = new AgentsClient(
+      {
+        call: (facet, method, input, opts) =>
+          hub.call(facet, method, input, {
+            ...opts,
+            metadata: new Map([[MetaKeys.principal, "user:alice"]]),
+          }),
+        stream: (facet, method, input, opts) => hub.stream(facet, method, input, opts),
+      },
+      "host.studio.parrot",
+    )
+    const [fake] = await client.call("Providers.list", null)
+    expect(fake!.signInMethods!.map((m) => m.id)).toEqual(["account", "key"])
+    const flow = new Flow(
+      client.stream("Providers.signIn", { provider: "fake", method: "key" }) as AsyncIterable<SignInEvent>,
+    )
+    const step = await flow.step()
+    expect(step.secret).toBe(true)
+    await client.call("Providers.answerSignIn", { provider: "fake", step: step.id, code: KEY })
+    expect(await flow.next()).toMatchObject({ variant: "finished", value: { credential: "apiKey" } })
+    expect(leaks(flow)).toBe(false)
+    await node.close()
+  })
+})
+
+describe("signing in to Claude Code with an API key", () => {
+  function claude() {
+    const dir = folder()
+    const file = join(dir, "config", "agents.env")
+    const provider = new ClaudeProvider({
+      command: [process.execPath, FAKE_CLAUDE],
+      configDir: folder(),
+      env: { FAKE_CLAUDE_HOME: folder(), FAKE_CLAUDE_SIGNED_OUT: "1", PARROT_AGENT_KEYS: file },
+    })
+    return { file, provider, ...runtimeWith([provider]) }
+  }
+
+  test("keeps the key where only the agent account reads it, and gives it to the CLI", async () => {
+    const { runtime, file, provider } = claude()
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
+    const flow = signIn(runtime, "claude", "key")
+    await giveKey(runtime, flow, "claude")
+    expect(await flow.next()).toMatchObject({
+      variant: "finished",
+      value: { id: "claude", status: "ready", credential: "apiKey" },
+    })
+    expect(readFileSync(file, "utf8")).toBe(`ANTHROPIC_API_KEY=${KEY}\n`)
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(statSync(dirname(file)).mode & 0o777).toBe(0o700)
+    expect(provider.env().ANTHROPIC_API_KEY).toBe(KEY)
+    expect(leaks(flow)).toBe(false)
+  })
+
+  test("signing out removes the key, and so does signing in to an account", async () => {
+    const { runtime, file } = claude()
+    const flow = signIn(runtime, "claude", "key")
+    await giveKey(runtime, flow, "claude")
+    await flow.next()
+    expect(await runtime.signOut("claude")).toMatchObject({ status: "signedOut" })
+    expect(existsSync(file)).toBe(false)
+
+    const again = signIn(runtime, "claude", "key")
+    await giveKey(runtime, again, "claude")
+    await again.next()
+    const account = signIn(runtime, "claude", "account")
+    await account.step()
+    expect(existsSync(file)).toBe(false)
+    account.stop.abort()
+  })
+})
+
+describe("signing in to Codex with an API key", () => {
+  function codex(env: Record<string, string> = {}) {
+    const state = join(folder(), "signed-in")
+    const provider = new CodexProvider({
+      command: [process.execPath, FAKE_CODEX],
+      home: folder(),
+      env: { FAKE_CODEX_STATE: state, FAKE_CODEX_LOGIN_MS: "100", ...env },
+    })
+    return { state, ...runtimeWith([provider]) }
+  }
+
+  test("hands the key to `codex login --with-api-key` on its input, and is signed in by key after", async () => {
+    const { runtime, state } = codex()
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
+    const flow = signIn(runtime, "codex", "key")
+    await giveKey(runtime, flow, "codex")
+    expect(await flow.next()).toMatchObject({
+      variant: "finished",
+      value: { id: "codex", status: "ready", credential: "apiKey" },
+    })
+    // The fake CLI keeps what it read from its standard input.
+    expect(readFileSync(state, "utf8")).toBe(`api key: ${KEY}\n`)
+    expect(leaks(flow)).toBe(false)
+    expect(await runtime.signOut("codex")).toMatchObject({ status: "signedOut" })
+    expect(existsSync(state)).toBe(false)
+  })
+
+  test("signing in with the account says so", async () => {
+    const { runtime } = codex()
+    const flow = signIn(runtime, "codex", "account")
+    await flow.step()
+    expect(await flow.next()).toMatchObject({ value: { credential: "account" } })
+  })
+
+  test("a key the CLI refuses fails the sign-in with the key left out of what it said", async () => {
+    const { runtime } = codex({ FAKE_CODEX_REJECT_KEY: "1" })
+    const flow = signIn(runtime, "codex", "key")
+    await giveKey(runtime, flow, "codex")
+    const e = (await flow.next().catch((x: ParrotError) => x)) as ParrotError
+    expect(e.code).toBe("failed_precondition")
+    expect(e.message).toContain("Invalid API key: [code]")
+    expect(e.message).not.toContain(KEY)
+  })
+})
+
+describe("signing in to Pi with an API key", () => {
+  test("types the key at the line that asks for it, and Pi keeps it for the model provider", async () => {
+    const agentDir = folder()
+    const provider = new PiProvider({
+      command: [process.execPath, FAKE_PI],
+      agentDir,
+      env: { FAKE_PI_NEEDS_AUTH: "1" },
+    })
+    const { runtime } = runtimeWith([provider])
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
+    const flow = signIn(runtime, "pi", "openrouter/key")
+    await giveKey(runtime, flow, "pi")
+    expect(await flow.next()).toMatchObject({
+      variant: "finished",
+      value: { id: "pi", status: "ready", credential: "apiKey" },
+    })
+    expect(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))).toEqual({
+      openrouter: { type: "api_key", key: KEY },
+    })
+    expect(leaks(flow)).toBe(false)
+    expect(await runtime.signOut("pi")).toMatchObject({ status: "signedOut" })
+    expect(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))).toEqual({})
+  })
+})
+
+describe("signing in to opencode with an API key", () => {
+  test("types the key at the prompt, and opencode lists the credential as a key until it is removed", async () => {
+    const home = folder()
+    const provider = new OpencodeProvider({
+      command: [process.execPath, FAKE_OPENCODE],
+      env: { FAKE_OPENCODE_HOME: home },
+    })
+    const { runtime } = runtimeWith([provider])
+    const flow = signIn(runtime, "opencode", "anthropic/key")
+    await giveKey(runtime, flow, "opencode")
+    expect(await flow.next()).toMatchObject({
+      variant: "finished",
+      value: { id: "opencode", credential: "apiKey" },
+    })
+    expect(JSON.parse(readFileSync(join(home, "credentials.list"), "utf8"))).toMatchObject([
+      { integration: "anthropic", method: "key", key: KEY },
+    ])
+    expect(leaks(flow)).toBe(false)
+    expect((await runtime.signOut("opencode")).credential).toBeUndefined()
+    expect(JSON.parse(readFileSync(join(home, "credentials.list"), "utf8"))).toEqual([])
   })
 })

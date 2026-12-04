@@ -63,4 +63,4 @@ An attached session follows its file while no Pi of the service runs it, and a p
 
 The provider asks again after five minutes, and after a sign-in or sign-out.
 
-Signing in through the service signs in to one model provider, which `SignInInput.method` names, with `pi auth login <provider> --no-browser`. See [Signing in](providers.md#signing-in). A `signedOut` Pi says how to sign in with the CLI itself.
+Signing in through the service signs in to one model provider, which `SignInInput.method` names, with `pi auth login <provider> --no-browser`. See [Signing in](providers.md#signing-in). The `anthropic/key`, `openai/key` and `openrouter/key` methods take an API key instead, with `--api-key`. A `signedOut` Pi says how to sign in with the CLI itself.

@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.2.0"
+export const VERSION = "1.3.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -75,6 +75,13 @@ export function agents(): Builder {
     F("label", T.string, "Its name for people."),
     O("help", T.string, "A sentence on what signing in this way needs."),
   )
+  const credential = b.enum(
+    75,
+    "Credential",
+    "What a provider's CLI is signed in with. Readers treat values they don't know as an account.",
+    E(368, "account", "A person's account, which they signed in to on a page."),
+    E(369, "apiKey", "An API key that was entered through a sign-in with the apiKey method."),
+  )
   const provider = b.struct(
     69,
     "Provider",
@@ -99,7 +106,12 @@ export function agents(): Builder {
     O(
       "signInMethods",
       list(signInMethod),
-      "The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way.",
+      "The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers, or in several ways, such as with an account or with an API key. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way.",
+    ),
+    O(
+      "credential",
+      credential,
+      "What the CLI is signed in with, when it is ready and the service can tell. Never the credential itself.",
     ),
   )
 
@@ -705,6 +717,11 @@ export function agents(): Builder {
       T.bool,
       "The sign-in page shows a code that the person pastes back with Providers.answerSignIn.",
     ),
+    O(
+      "secret",
+      T.bool,
+      "What the person gives is a secret, such as an API key, not something a page showed. A client takes it in a password input that shows and keeps nothing of it, and the service keeps it out of every log and error. Only with expectsCode.",
+    ),
   )
   const signInEvent = b.union(
     72,
@@ -719,7 +736,7 @@ export function agents(): Builder {
     "The code a person pasted for a sign-in step.",
     F("provider", T.string, "The provider being signed in to."),
     F("step", T.string, "The step's id."),
-    F("code", T.string, "What the sign-in page showed."),
+    F("code", T.string, "What the sign-in page showed, or the secret the step asked for."),
   )
 
   const requestBody = b.union(

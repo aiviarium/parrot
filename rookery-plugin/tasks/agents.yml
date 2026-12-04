@@ -272,7 +272,3 @@
   loop_control:
     loop_var: rookery_agents_cli
     label: "{{ rookery_agents_cli.id }}"
-
-# ---- API keys ----
-- name: Set the agents' API keys
-  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/agent-keys.yml"

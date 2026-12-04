@@ -7,7 +7,6 @@ import { join } from "node:path"
 import { type CodexOffer, CodexProtocol } from "@aiviarium/parrot-agents/codex"
 import { CodexTranscript } from "@aiviarium/parrot-agents/codex-transcript"
 import type { Answer, Choice, Feature, NativeRef } from "@aiviarium/parrot-api"
-import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -19,7 +18,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
-import { firstUrl, runLogin, runShort, type SignInFlow } from "../signin"
+import { askKey, firstUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 import { VERSION } from "../version"
 import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
@@ -74,6 +73,14 @@ const MODES: Choice[] = [
   choice("full", "Full access", "Never ask, and no sandbox"),
 ]
 
+const SIGN_IN_METHODS = [
+  { id: "account", label: "ChatGPT account", help: "Open a page and enter a code there" },
+  { id: "key", label: "OpenAI API key", help: "Paste a key from the OpenAI platform" },
+]
+
+const KEY_TEXT =
+  "Paste an OpenAI API key. Codex keeps it in its own store, which only the agent account can read."
+
 export class CodexProvider implements Provider {
   readonly id = "codex"
   private probed: { at: number; ttl: number; info: Promise<ProviderInfo> } | undefined
@@ -87,13 +94,7 @@ export class CodexProvider implements Provider {
   }
 
   env(): Record<string, string | undefined> {
-    // Codex is given its key by `codex login --with-api-key`, which keeps it in its own store.
-    return {
-      ...process.env,
-      ...agentKeys(process.env, ["OPENAI_API_KEY"]),
-      ...this.o.env,
-      CODEX_HOME: this.home,
-    }
+    return { ...process.env, ...this.o.env, CODEX_HOME: this.home }
   }
 
   /** Forgets what the last probe found, so the next listing looks again. */
@@ -115,6 +116,9 @@ export class CodexProvider implements Provider {
     const base = await this.probed.info
     return {
       ...base,
+      ...(base.status === "missing" || base.status === "unsupported"
+        ? {}
+        : { signInMethods: SIGN_IN_METHODS }),
       models: this.offer.models ?? base.models,
       efforts: this.offer.efforts ?? base.efforts,
       commands: this.offer.commands ?? base.commands,
@@ -155,20 +159,43 @@ export class CodexProvider implements Provider {
         status: "unsupported",
         detail: `Codex ${version} is older than ${OLDEST.join(".")}, whose app server the provider needs`,
       }
-    if (!env.OPENAI_API_KEY && !env.CODEX_API_KEY) {
-      const a = await probe([...this.command, "login", "status"], env)
+    if (env.OPENAI_API_KEY || env.CODEX_API_KEY) info.credential = "apiKey"
+    else {
+      // The status goes to the error output, and only whether it names a key is read: it shows part of the key.
+      const a = await probe([...this.command, "login", "status"], env, 10_000, true)
       if ("code" in a && a.code !== 0)
-        return { ...info, status: "signedOut", detail: "Codex is not signed in: run codex login" }
+        return {
+          ...info,
+          status: "signedOut",
+          detail: "Codex is not signed in: sign in through Providers.signIn",
+        }
+      if ("stdout" in a) info.credential = /API key/i.test(a.stdout) ? "apiKey" : "account"
     }
     await this.models().catch(() => {})
     return info
   }
 
   /**
-   * Runs `codex login --device-auth`: it prints a page and a code to enter there, and ends once the person has
-   * done so. The browser flow of `codex login` redirects to the machine it runs on, which is not the person's.
+   * Signs in with an API key, which `codex login --with-api-key` reads from its standard input and keeps in
+   * Codex's own store, or with an account: `codex login --device-auth` prints a page and a code to enter there,
+   * and ends once the person has done so. The browser flow of `codex login` redirects to the machine it runs on,
+   * which is not the person's.
    */
-  async signIn(flow: SignInFlow, signal: AbortSignal) {
+  async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+    if (method === "key") {
+      const key = await askKey(flow, KEY_TEXT)
+      await runLogin({
+        command: [...this.command, "login", "--with-api-key"],
+        env: this.env(),
+        flow,
+        signal,
+        stdin: `${key}\n`,
+        secrets: [key],
+        read: () => ({ complete: true }),
+        text: () => "",
+      })
+      return
+    }
     await runLogin({
       command: [...this.command, "login", "--device-auth"],
       env: this.env(),

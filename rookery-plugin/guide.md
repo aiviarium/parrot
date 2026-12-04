@@ -61,9 +61,7 @@ auto-update channels.
 | Gemini CLI | `gemini` | {{ 'yes' if (rookery_parrot_gemini | default(false) | bool) else 'no' }} |
 
 Sign each enabled CLI in as `{{ rookery_user }}` before starting sessions with
-it, or give the feature an API key: `anthropic_api_key`, `openai_api_key` or
-`gemini_api_key`, which Rookery seals and the host keeps in
-`~/.config/parrot/agents.env` (mode 0600), and in Codex's own store. Removing a CLI from the feature's config uninstalls it on the next apply.
+it: a client does that through Parrot, with an account or an API key. Removing a CLI from the feature's config uninstalls it on the next apply.
 {% endif %}
 
 ## When something is wrong

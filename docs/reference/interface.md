@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.2.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.3.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.2.0` |
-| Hash | `0191be0cde5666e1de03eb1ef091f81e058174fd13967777074074af99fb4d1098` |
+| Version | `1.3.0` |
+| Hash | `01c582e26cf65212ed33feb202830f258c3533e0155558689932081c22dfdfd2a8` |
 
 ## Methods
 
@@ -133,7 +133,8 @@ An agent CLI this service can run, such as Claude Code or Codex, and what it off
 | `defaultEffort` | optional string | The effort a session gets when StartInput names none. |
 | `defaultMode` | optional string | The mode a session gets when StartInput names none. |
 | `commands` | list of [Command](#command) | Its slash commands and skills, as far as it reports them before a session. |
-| `signInMethods` | optional list of [SignInMethod](#signinmethod) | The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way. |
+| `signInMethods` | optional list of [SignInMethod](#signinmethod) | The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers, or in several ways, such as with an account or with an API key. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way. |
+| `credential` | optional [Credential](#credential) | What the CLI is signed in with, when it is ready and the service can tell. Never the credential itself. |
 
 ### SignInInput
 
@@ -153,6 +154,7 @@ What a person has to do for the provider's sign-in to go on. Type 71.
 | `id` | string | The step's id, which Providers.answerSignIn names. |
 | `auth` | [AuthRequest](#authrequest) | What to do: the text, the URL to open and the code to enter there, as for a request. |
 | `expectsCode` | bool | The sign-in page shows a code that the person pastes back with Providers.answerSignIn. |
+| `secret` | optional bool | What the person gives is a secret, such as an API key, not something a page showed. A client takes it in a password input that shows and keeps nothing of it, and the service keeps it out of every log and error. Only with expectsCode. |
 
 ### SignInEvent
 
@@ -171,7 +173,7 @@ The code a person pasted for a sign-in step. Type 73.
 | --- | --- | --- |
 | `provider` | string | The provider being signed in to. |
 | `step` | string | The step's id. |
-| `code` | string | What the sign-in page showed. |
+| `code` | string | What the sign-in page showed, or the secret the step asked for. |
 
 ### SignInMethod
 
@@ -182,6 +184,15 @@ One way to sign in to a provider's CLI, such as one of Pi's model providers. Typ
 | `id` | string | What to pass as SignInInput.method. |
 | `label` | string | Its name for people. |
 | `help` | optional string | A sentence on what signing in this way needs. |
+
+### Credential
+
+What a provider's CLI is signed in with. Readers treat values they don't know as an account. Type 75.
+
+| Value | Means |
+| --- | --- |
+| `account` | A person's account, which they signed in to on a page. |
+| `apiKey` | An API key that was entered through a sign-in with the apiKey method. |
 
 ### Workspace
 

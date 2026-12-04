@@ -11,7 +11,8 @@
 //
 // `auth login <integration> --method <method>` (only in a terminal, as the real one) signs in the way the
 // real one does it for openai/chatgpt-headless and github-copilot/device: a code to enter on a page, done after
-// FAKE_OPENCODE_LOGIN_MS (300). The credentials are kept in FAKE_OPENCODE_HOME. `auth list --format json` and
+// FAKE_OPENCODE_LOGIN_MS (300), and `--method key` for any integration asks for an API key in a terminal, echoing
+// a mark for each character, as the real one does. The credentials are kept in FAKE_OPENCODE_HOME. `auth list --format json` and
 // `auth logout <integration> <credential>` list and remove them.
 import { execSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -73,6 +74,26 @@ if (args[0] === "auth") {
       )
       await new Promise((r) => process.stdin.once("data", r))
       process.stdout.write("◇  Select GitHub deployment type\n│  GitHub.com\n│\n")
+    } else if (method === "key") {
+      process.stdout.write(`◆  Enter your ${integration} API key\n│  _\n└\n`)
+      process.stdin.setRawMode(true)
+      let key = ""
+      for await (const chunk of process.stdin) {
+        key += chunk
+        process.stdout.write("▪".repeat(String(chunk).replace(/[\r\n]/g, "").length))
+        if (/[\r\n]/.test(key)) break
+      }
+      key = key.split(/[\r\n]/)[0].trim()
+      if (!key) {
+        process.stdout.write("■  An API key is required\n")
+        process.exit(1)
+      }
+      writeFileSync(
+        file,
+        JSON.stringify([...stored(), { integration, method, id: `cred_${stored().length + 1}`, key }]),
+      )
+      process.stdout.write(`\n◇  Connected to ${integration}\n│\n└  Done\n`)
+      process.exit(0)
     } else if (!(integration === "openai" && method === "chatgpt-headless")) {
       process.stdout.write(`■  Authentication method not found: ${method}. Available: chatgpt-headless\n`)
       process.exit(1)

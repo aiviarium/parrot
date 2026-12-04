@@ -114,6 +114,8 @@ export async function probe(
   command: string[],
   env: Record<string, string | undefined>,
   timeoutMs = 10_000,
+  /** Also read what the command writes to its error output, which some print their status to. */
+  withStderr = false,
 ): Promise<{ stdout: string; code: number } | { error: string }> {
   const [bin, ...args] = command
   return new Promise((resolve) => {
@@ -127,13 +129,16 @@ export async function probe(
     }
     const child = spawn(bin!, args, {
       env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)),
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", withStderr ? "pipe" : "ignore"],
     })
     const timer = setTimeout(() => {
       child.kill("SIGKILL")
       finish({ error: `${bin} ${args.join(" ")} did not answer in ${timeoutMs} ms` })
     }, timeoutMs)
     child.stdout!.on("data", (b: Buffer) => {
+      out += b.toString("utf8")
+    })
+    child.stderr?.on("data", (b: Buffer) => {
       out += b.toString("utf8")
     })
     emitter(child).once("error", (e: Error) => finish({ error: e.message }))

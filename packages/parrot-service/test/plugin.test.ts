@@ -101,20 +101,12 @@ describe("the Rookery plugin", () => {
     expect(agents?.guide).toBe("guide.md")
 
     const fields = configFieldsOf("agents")
-    const keys = ["anthropic_api_key", "openai_api_key", "gemini_api_key"]
-    expect(Object.keys(fields)).toEqual(["claude", "codex", "opencode", "pi", "gemini", ...keys])
-    for (const [name, desc] of Object.entries(fields).filter(([n]) => !keys.includes(n))) {
+    expect(Object.keys(fields)).toEqual(["claude", "codex", "opencode", "pi", "gemini"])
+    for (const [name, desc] of Object.entries(fields)) {
       expect(desc.kind, name).toBe("bool")
       expect(typeof desc.ann?.["rookery.ui.label"]).toBe("string")
       expect(typeof desc.ann?.["rookery.ui.help"]).toBe("string")
       expect(typeof desc.ann?.["rookery.ui.default"]).toBe("boolean")
-    }
-    // The API keys are secret text with no key by default: the hub seals them and never returns them.
-    for (const name of keys) {
-      expect(fields[name]?.kind, name).toBe("string")
-      expect(fields[name]?.ann?.["rookery.ui.secret"], name).toBe(true)
-      expect(fields[name]?.ann?.["rookery.ui.default"], name).toBe("")
-      expect(typeof fields[name]?.ann?.["rookery.ui.label"], name).toBe("string")
     }
     expect(fields.claude?.ann?.["rookery.ui.default"]).toBe(true)
     expect(fields.codex?.ann?.["rookery.ui.default"]).toBe(true)
@@ -129,9 +121,8 @@ describe("the Rookery plugin", () => {
     const uninstallTasks = read("tasks/uninstall-cli.yml")
     const combined = `${agentsTasks}\n${npmTasks}\n${verifyTasks}\n${uninstallTasks}`
 
-    const keyTasks = read("tasks/agent-keys.yml")
     for (const field of Object.keys(configFieldsOf("agents"))) {
-      expect(`${agentsTasks}\n${keyTasks}`).toContain(`rookery_parrot_${field}`)
+      expect(agentsTasks).toContain(`rookery_parrot_${field}`)
     }
     for (const cli of ["claude", "codex", "opencode"]) {
       expect(agentsTasks).toContain(`/usr/local/bin/${cli}`)
@@ -151,34 +142,16 @@ describe("the Rookery plugin", () => {
     expect(verifyTasks).toContain("/var/lib/parrot-agents/")
   })
 
-  test("every task that touches an API key hides it from logs and diffs, and keeps it out of arguments", () => {
-    const file = read("tasks/agent-keys.yml")
-    expect(read("tasks/agents.yml")).toContain("tasks/agent-keys.yml")
-    const tasks = Bun.YAML.parse(file) as Record<string, unknown>[]
-    const keyed = tasks.filter((t) => /api_key|API_KEY/.test(JSON.stringify(t)))
-    expect(keyed.length).toBeGreaterThan(0)
-    for (const task of tasks) {
-      // Every task of the file, since a task that registers output or reads a fact holds a key as well.
-      expect(task.no_log, String(task.name)).toBe(true)
-      expect(task.diff, String(task.name)).toBe(false)
+  test("holds no credential: a feature's config is installation choices, and keys come with a sign-in", () => {
+    for (const feature of plugin.features ?? []) {
+      for (const [name, desc] of Object.entries(configFieldsOf(feature.id))) {
+        expect(desc.ann?.["rookery.ui.secret"], `${feature.id}.${name}`).toBeUndefined()
+        expect(name, feature.id).not.toMatch(/key|token|secret|password/i)
+      }
     }
-    // A key is never in a command's arguments or environment; Codex reads it on standard input.
-    for (const task of tasks) {
-      const command = task["ansible.builtin.command"] as { argv?: string[]; stdin?: string } | undefined
-      if (!command) continue
-      expect(JSON.stringify(command.argv), String(task.name)).not.toMatch(/api_key|API_KEY/)
-      expect(JSON.stringify(task.environment ?? {}), String(task.name)).not.toMatch(/api_key|API_KEY/)
-    }
-    const login = tasks.find((t) => String(t.name).startsWith("Give Codex"))
-    expect(login?.["ansible.builtin.command"]).toMatchObject({
-      argv: expect.arrayContaining(["login", "--with-api-key"]),
-      stdin: "{{ rookery_parrot_openai_api_key }}",
-    })
-    // The key file is the agent's alone, in a folder closed to others.
-    const copy = tasks.find((t) => String(t.name).startsWith("Write the agent's API key file"))
-    expect(copy?.["ansible.builtin.copy"]).toMatchObject({ mode: "0600", owner: "{{ rookery_user }}" })
-    const dir = tasks.find((t) => String(t.name).startsWith("Ensure the folder of the API key file"))
-    expect(dir?.["ansible.builtin.file"]).toMatchObject({ mode: "0700", owner: "{{ rookery_user }}" })
+    expect(existsSync(join(dir, "tasks/agent-keys.yml"))).toBe(false)
+    for (const task of readdirSync(join(dir, "tasks")))
+      expect(read(`tasks/${task}`), task).not.toMatch(/api_key/i)
   })
 
   test("uninstall tasks are gated on install markers, check /usr/local/bin symlinks, and never touch credential folders", () => {

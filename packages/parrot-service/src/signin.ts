@@ -3,6 +3,7 @@
 // service never sees a token.
 import { spawn } from "node:child_process"
 import type { EventEmitter } from "node:events"
+import { isKey } from "./agent-keys"
 
 /** What a person has to do for a sign-in to go on. */
 export interface SignInStepInfo {
@@ -11,6 +12,8 @@ export interface SignInStepInfo {
   url?: string
   /** A code to enter there. */
   code?: string
+  /** The answer is a secret, such as an API key, which a client takes in a password input. */
+  secret?: boolean
 }
 
 /** What a provider's sign-in tells the person, and asks of them. */
@@ -19,6 +22,16 @@ export interface SignInFlow {
   show(step: SignInStepInfo): void
   /** A step whose answer is a code the person pastes back. Rejects when the sign-in ends first. */
   ask(step: SignInStepInfo): Promise<string>
+}
+
+/**
+ * Asks a person for an API key, in a step whose answer a client takes in a password input. An answer that is not
+ * one word of printable characters is refused without saying what it was.
+ */
+export async function askKey(flow: SignInFlow, text: string): Promise<string> {
+  const key = await flow.ask({ text, secret: true })
+  if (!isKey(key)) throw new Error("an API key is one word, with no spaces or line breaks in it")
+  return key
 }
 
 /** How long a sign-in may take: the codes the CLIs hand out last 15 minutes. */
@@ -57,12 +70,18 @@ export interface LoginOptions {
   terminal?: boolean
   /** What to type when the output shows something, once each: a menu whose first choice is the one to take. */
   keys?: { when: RegExp; send: string }[]
+  /** Written to the command's input, which then ends: what a login that reads a key from a pipe takes. */
+  stdin?: string
+  /** Text that must never be shown: it is taken out of what an error says the command wrote. */
+  secrets?: string[]
 }
 
 /** A running login command, in pipes or in a terminal. */
 interface Proc {
   readonly done: () => boolean
   write(text: string): void
+  /** Writes the text and closes the input. */
+  end(text: string): void
   kill(): void
   onData(cb: (text: string) => void): void
   onExit(cb: (code: number | null, signal: string | null) => void): void
@@ -77,6 +96,7 @@ function inPipes(bin: string, args: string[], env: Record<string, string>): Proc
   return {
     done: () => child.exitCode !== null || child.signalCode !== null,
     write: (t) => void child.stdin?.write(t),
+    end: (t) => void child.stdin?.end(t),
     kill: () => {
       try {
         if (child.pid) process.kill(-child.pid, "SIGTERM")
@@ -111,6 +131,7 @@ function inTerminal(bin: string, args: string[], env: Record<string, string>): P
   return {
     done: () => proc.exitCode !== null || proc.signalCode !== null,
     write: (t) => void proc.terminal?.write(t),
+    end: (t) => void proc.terminal?.write(t),
     kill: () => {
       try {
         process.kill(-proc.pid, "SIGTERM")
@@ -168,7 +189,7 @@ export function runLogin(o: LoginOptions): Promise<void> {
     } catch (e) {
       return reject(e)
     }
-    const answered = new Set<string>()
+    const answered = new Set<string>(o.secrets)
     let output = ""
     let shown = ""
     let shownBase = ""
@@ -237,6 +258,7 @@ export function runLogin(o: LoginOptions): Promise<void> {
     }
     proc.onData(take)
     proc.onError((e) => finish(e))
+    if (o.stdin !== undefined) proc.end(o.stdin)
     proc.onExit((code, signal) => {
       if (code === 0) return finish()
       // A CLI may echo a refused code back, and a code is as good as a key: it is not told.
