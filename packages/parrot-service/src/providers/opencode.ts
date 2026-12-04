@@ -175,6 +175,11 @@ export class OpencodeProvider implements Provider {
     return { ...process.env, ...this.o.env }
   }
 
+  /** Forgets what the last probe found, so the next listing looks again. */
+  refresh() {
+    this.probed = undefined
+  }
+
   async info(): Promise<ProviderInfo> {
     if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
       this.probed = { at: Date.now(), info: this.probe() }

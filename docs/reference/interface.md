@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.0.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.1.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.0.0` |
-| Hash | `01d98da90c10bd7db55e135230a1b92a44b4d17de5b20b85d37f364d84f0835661` |
+| Version | `1.1.0` |
+| Hash | `01a827b53fce7e5be8b276f6f6a77e344cc91c0948c28f677aa904213ff0035804` |
 
 ## Methods
 
@@ -17,6 +17,9 @@ The agent CLIs this service can run.
 | Method | ID | Input | Output | Does |
 | --- | --- | --- | --- | --- |
 | `Providers.list` | 0 | unit | list of [Provider](#provider) | Every provider, with its status, models, efforts, modes and features. |
+| `Providers.signIn` | 1 | [SignInInput](#signininput) | stream of [SignInEvent](#signinevent) | Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host. |
+| `Providers.answerSignIn` | 2 | [SignInAnswer](#signinanswer) | unit | Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open. Needs manage. |
+| `Providers.signOut` | 3 | string | [Provider](#provider) | Signs the CLI out, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host. |
 
 ### Sessions
 
@@ -130,6 +133,43 @@ An agent CLI this service can run, such as Claude Code or Codex, and what it off
 | `defaultEffort` | optional string | The effort a session gets when StartInput names none. |
 | `defaultMode` | optional string | The mode a session gets when StartInput names none. |
 | `commands` | list of [Command](#command) | Its slash commands and skills, as far as it reports them before a session. |
+
+### SignInInput
+
+Which provider to sign in to. Type 70.
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `provider` | string | The provider's id, as Providers.list names it. |
+
+### SignInStep
+
+What a person has to do for the provider's sign-in to go on. Type 71.
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `id` | string | The step's id, which Providers.answerSignIn names. |
+| `auth` | [AuthRequest](#authrequest) | What to do: the text, the URL to open and the code to enter there, as for a request. |
+| `expectsCode` | bool | The sign-in page shows a code that the person pastes back with Providers.answerSignIn. |
+
+### SignInEvent
+
+What a sign-in tells. Readers ignore a variant they don't know. Type 72.
+
+| Variant | Holds | Is |
+| --- | --- | --- |
+| `step` | [SignInStep](#signinstep) | A person has to do something. |
+| `finished` | [Provider](#provider) | The sign-in is over, and this is the provider now, with its new status. |
+
+### SignInAnswer
+
+The code a person pasted for a sign-in step. Type 73.
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `provider` | string | The provider being signed in to. |
+| `step` | string | The step's id. |
+| `code` | string | What the sign-in page showed. |
 
 ### Workspace
 

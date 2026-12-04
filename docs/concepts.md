@@ -40,6 +40,8 @@ A provider runs one kind of agent CLI. It says what the CLI offers and starts it
 | `features` | What it can do, such as `steer`, `interrupt`, `resume`, `attach` or `liveModel` |
 | `commands` | Its slash commands and skills |
 
+A provider that is `signedOut` can be signed in to through the service: [Signing in](providers.md#signing-in).
+
 A client offers only what `features` lists. [Providers](providers.md) has the contract a provider implements.
 
 ## Sessions

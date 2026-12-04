@@ -68,4 +68,6 @@ An attached session follows its transcript while no CLI of the service runs it, 
 | `signedOut` | `claude auth status --json` says `loggedIn: false`, and neither `ANTHROPIC_API_KEY` nor `CLAUDE_CODE_OAUTH_TOKEN` is set |
 | `ready` | Otherwise |
 
-The provider asks again after five minutes. It reads only `loggedIn` from the status, never the account's details.
+The provider asks again after five minutes, and after a sign-in or sign-out. It reads only `loggedIn` from the status, never the account's details.
+
+Signing in through the service runs `claude auth login` as the account the service runs as: the step is the page to open, and the code it shows is pasted back and written to the CLI's standard input. See [Signing in](providers.md#signing-in).

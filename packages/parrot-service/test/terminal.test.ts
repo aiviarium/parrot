@@ -23,6 +23,13 @@ class ScriptedHost implements HostCalls {
   /** The state a new terminal starts in; none: no profile recognises its screen. */
   startState: string | undefined = "idle"
   tree: Partial<host.TerminalTree> = { nodes: [] }
+  /** What the host says to a wait for the profile's state; a test replaces it to hold or fail the wait. */
+  waitFor: (input: host.TerminalWaitFor) => Promise<host.TerminalCondition> = async () => ({
+    met: true,
+    state: "idle",
+    states: ["idle"],
+    offset: 0,
+  })
   private readonly listeners = new Set<(e: Event) => void>()
   private count = 0
 
@@ -55,6 +62,8 @@ class ScriptedHost implements HostCalls {
       }
       case "Terminals.tree":
         return out(this.tree)
+      case "Terminals.waitFor":
+        return out(await this.waitFor(input as host.TerminalWaitFor))
       case "Terminals.act":
       case "Terminals.interrupt":
         return out({})
@@ -290,17 +299,67 @@ describe("an agent in a terminal", () => {
     expect(m.session?.error ?? "").toContain("code 3")
   })
 
+  test("a prompt waits for the profile to read the prompt, not only for the host to call the agent idle", async () => {
+    const h = new ScriptedHost()
+    // The host calls an agent idle once its output stops, also while a profile has yet to recognise its screen.
+    h.profiles[0]!.states = ["starting", "idle", "working"]
+    let seen!: () => void
+    const profileIdle = new Promise<void>((r) => {
+      seen = r
+    })
+    h.waitFor = async () => {
+      await profileIdle
+      return { met: true, state: "idle", states: ["idle"], offset: 1 }
+    }
+    const { runtime, cwd } = terminal(h)
+    const s = await runtime.start({ provider: "tool-tui", cwd }, "")
+    const sent = runtime.prompt({ session: s.id, prompt: { text: "Fix the tests" } })
+    await until("the wait", () => h.calls.some((c) => c.method === "Terminals.waitFor"))
+    expect(h.calls.find((c) => c.method === "Terminals.waitFor")!.input).toMatchObject({
+      session: "term-1",
+      state: "idle",
+    })
+    expect(h.acts()).toEqual([])
+    seen()
+    await sent
+    await until("the prompt", () => h.acts().length === 1)
+    expect(h.acts()[0]).toMatchObject({ action: "submit", vars: { text: "Fix the tests" } })
+  })
+
+  test("a prompt fails saying what the profile reads when the prompt never shows", async () => {
+    const h = new ScriptedHost()
+    h.profiles[0]!.states = ["starting", "idle"]
+    h.waitFor = async () => ({
+      met: false,
+      why: "the state is not idle",
+      state: "starting",
+      states: ["starting"],
+      offset: 0,
+    })
+    const { runtime, cwd } = terminal(h, { startMs: 50 })
+    const s = await runtime.start({ provider: "tool-tui", cwd }, "")
+    await expect(runtime.prompt({ session: s.id, prompt: { text: "Hello" } })).rejects.toThrow(
+      "tool did not show its prompt within 0 s: its profile reads the screen as starting (the state is not idle)",
+    )
+    expect(h.acts()).toEqual([])
+  })
+
   test("a prompt that ends the program ends the session with its code, without waiting for the action", async () => {
     const h = new ScriptedHost()
     const call = h.call.bind(h)
     // The profile's action waits for a screen the program never draws again.
-    h.call = ((method, input) =>
-      method === "Terminals.act" ? new Promise(() => {}) : call(method, input)) as typeof h.call
+    let acting = false
+    h.call = ((method, input) => {
+      if (method !== "Terminals.act") return call(method, input)
+      acting = true
+      return new Promise(() => {})
+    }) as typeof h.call
     const { runtime, cwd } = terminal(h)
     const s = await runtime.start({ provider: "tool-tui", cwd }, "")
     const m = watch(runtime, s.id)
     await m.until((x) => x.synced, "the watch")
     const sent = runtime.prompt({ session: s.id, prompt: { text: "/exit" } })
+    await until("the action", () => acting)
     h.exit("term-1", 3)
     await sent
     await m.until((x) => x.session?.state === "stopped", "the end")

@@ -76,6 +76,11 @@ export class TerminalProvider implements Provider {
     this.startMs = o.startMs ?? START_MS
   }
 
+  /** Forgets what the last probe found, so the next listing looks again. */
+  refresh() {
+    this.probed = undefined
+  }
+
   async info(): Promise<ProviderInfo> {
     if (!this.probed || Date.now() - this.probed.at > INFO_TTL_MS)
       this.probed = { at: Date.now(), info: this.probe() }
@@ -125,6 +130,9 @@ export class TerminalProvider implements Provider {
 
 /** How long a profile's action may take: its own limit, with a little over. */
 const ACT_MS = 20_000
+
+/** The state of a profile that reads an agent's prompt. */
+const IDLE_STATE = "idle"
 
 /** What the host says about the terminal's agent now. */
 interface View {
@@ -206,11 +214,14 @@ export class TerminalBinding implements Binding {
     const text = [prompt.text, ...prompt.context.map((c) => c.text)].join("\n\n").trim()
     await this.until((v) => v.exited || v.state === "idle", this.provider.startMs, "the agent to be idle")
     if (this.view.exited) throw new Error(`the agent ended${this.exitText()}`)
+    await this.promptShown()
+    if (this.view.exited) throw new Error(`the agent ended${this.exitText()}`)
     this.interrupted = false
     this.turnOpen = true
     // A prompt can end the program, such as /exit: the action then never sees the screen it expects, so the
     // program's end is what the prompt did.
-    const gone = this.until((v) => v.exited, ACT_MS, "the agent to end")
+    const stop = new AbortController()
+    const gone = this.until((v) => v.exited, ACT_MS, "the agent to end", stop.signal)
     gone.catch(() => {})
     const acting = this.act(text.includes("\n") ? "submit-paste" : "submit", { text })
     acting.catch(() => {})
@@ -219,8 +230,37 @@ export class TerminalBinding implements Binding {
     } catch (e) {
       this.turnOpen = false
       throw e
+    } finally {
+      // The wait for the end must not outlive the action: its timer would hold the process for ACT_MS.
+      stop.abort()
     }
     this.changed()
+  }
+
+  /**
+   * Waits until the profile reads the agent's prompt. The host's report that an agent is idle comes from its
+   * output having stopped, which is also true while the agent starts and the profile has not yet recognised a
+   * screen, and a profile's actions type only into a screen they recognise. So the report is not enough
+   * to submit on: a slow start, such as a loaded machine or a program that takes seconds to draw, would fail
+   * the action.
+   */
+  private async promptShown() {
+    const program = basename(this.provider.agent.command[0]!)
+    const profile = (await this.host.call("Terminals.profiles", null)).find(
+      (p) => p.command === program && !p.error,
+    )
+    // A profile that names no idle state is waited for by its own actions.
+    if (!profile?.states.includes(IDLE_STATE)) return
+    const ms = this.provider.startMs
+    const r = await this.host.call(
+      "Terminals.waitFor",
+      { session: this.terminal!, state: IDLE_STATE, settled: false, timeoutMs: ms },
+      { timeoutMs: ms + 15_000, signal: this.stopped.signal },
+    )
+    if (!r.met && !this.view.exited)
+      throw new Error(
+        `${program} did not show its prompt within ${Math.round(ms / 1000)} s: its profile reads the screen as ${r.state ?? "unrecognised"}${r.why ? ` (${r.why})` : ""}`,
+      )
   }
 
   async steer(): Promise<void> {
@@ -285,7 +325,7 @@ export class TerminalBinding implements Binding {
   }
 
   /** Resolves once the view satisfies the condition, or rejects at the deadline. */
-  private until(cond: (v: View) => boolean, ms: number, what: string): Promise<void> {
+  private until(cond: (v: View) => boolean, ms: number, what: string, cancel?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       const check = () => {
         if (!cond(this.view)) return
@@ -301,6 +341,10 @@ export class TerminalBinding implements Binding {
         this.waiters.delete(check)
       }
       this.waiters.add(check)
+      cancel?.addEventListener("abort", () => {
+        done()
+        resolve()
+      })
       check()
     })
   }

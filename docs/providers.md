@@ -22,6 +22,7 @@ A provider runs one kind of agent CLI for the service. The service runs these:
 | `start(options, sink)` | Starts the CLI for a session in a folder, resuming the provider's record when `options.resume` names one, and returns a `Binding` |
 | `discover(query)` | Lists the sessions the CLI recorded, the most recently changed first. Only with the `attach` feature |
 | `open(record, sink, { follow })` | Reads a recorded session into the sink, and with `follow` goes on reading what the record gains |
+| `signIn(flow, signal)`, `signOut()`, `refresh()` | Optional. Signs in to the CLI as the account the service runs as, showing each step through the `flow`, signs out, and forgets what `info()` cached about the status. See [Signing in](#signing-in) |
 
 A `Binding` is one run of the CLI:
 
@@ -48,14 +49,36 @@ The runtime drops what a sink reports once its run is over. A provider doesn't c
 
 `packages/parrot-agents` has translators for Claude Code's stream-json, Codex's app server, Pi's RPC mode and ACP, and readers for Claude Code's and Codex's transcripts. A provider puts one of them between its CLI and the sink. Its tests run against the fake CLIs in `packages/parrot-agents/fake`, never a real model. `cli-process.ts` starts a CLI in a process group of its own and reads its lines, and `tail.ts` follows a transcript.
 
+## Signing in
+
+A machine that has the CLI but isn't signed in has a provider with the status `signedOut`. A client signs in through the service, outside any session, so a person need not open a terminal:
+
+| Method | Does |
+| --- | --- |
+| `Providers.signIn` | Needs manage. Runs the CLI's own sign-in as the account the service runs as, and streams each step: the text to show, a URL to open, a code to enter there, and whether the person has to paste a code back (`expectsCode`). It ends with `finished`, the provider with its new status. A failed sign-in ends with `failed_precondition` and the last lines the CLI said. Ending the call cancels it and kills the CLI's sign-in; calling it again for the same provider replaces a running one |
+| `Providers.answerSignIn` | Needs manage. Gives a step that expects a code what the person pasted |
+| `Providers.signOut` | Needs manage. Runs the CLI's sign-out and returns the provider with its new status |
+
+All three change which account the machine's CLI uses, for everyone on the host, so they need `manage` on it; `Providers.list` needs only `use`. A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input and nowhere else: never to a command line or a log. A failed sign-in's message has any code answered during it replaced with `[code]`, since a CLI may echo a refused code. The status is read again after every sign-in and sign-out.
+
+| Provider | Signs in with | Steps |
+| --- | --- | --- |
+| `claude` | `claude auth login` | The page to open, and a code to paste back |
+| `codex` | `codex login --device-auth`, because the browser flow of `codex login` redirects to the machine the CLI runs on | The page to open and the code to enter there; it ends once the person has entered it |
+| `fake` | A script, started with `--fake-sign-in` | The page and a code to enter, then a code to paste back |
+
+A provider that has no sign-in through the service answers `failed_precondition`; its CLI is signed in to by itself, as the account the service runs as.
+
 ## The fake provider
 
-The fake provider is a scripted agent with no CLI and no model, for trying a client and for the tests. It doesn't need a sign-in and is always `ready`. Run it with one of these:
+The fake provider is a scripted agent with no CLI and no model, for trying a client and for the tests. It is `ready` unless started signed out with `--fake-sign-in`. Run it with one of these:
 
 | Command | Runs |
 | --- | --- |
 | `parrot serve --stdio --fake` | The fake provider beside the built-in ones |
 | `parrot serve --stdio --provider fake` | The fake provider alone, and any other provider named with `--provider` |
+
+With `--fake-sign-in` it starts `signedOut`, and signing in goes through every step: it shows the page `https://example.com/fake-agent/sign-in` with the code `FAKE-1234`, asks for the code the page shows, which is `fake-code`, and any other code fails the sign-in. Signing out makes it `signedOut` again.
 
 Add `--memory` to keep nothing on disk. A client that lists providers then sees `fake`, and starts a session with `provider: "fake"` in any folder that exists. It acts out directives in double brackets, as the fake CLIs do:
 

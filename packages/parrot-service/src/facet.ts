@@ -19,6 +19,8 @@ type Streaming = (input: any, signal: AbortSignal) => AsyncIterable<unknown>
 export function parrotHandlers(name: string, runtime: Runtime): HandlerMap {
   const unary: Record<string, Unary> = {
     "Providers.list": () => runtime.listProviders(),
+    "Providers.answerSignIn": (input) => runtime.answerSignIn(input),
+    "Providers.signOut": (id) => runtime.signOut(id),
     "Sessions.list": (q) => runtime.list(q),
     "Sessions.get": (id) => runtime.get(id),
     "Sessions.start": (input, principal) => runtime.start(input, principal),
@@ -35,6 +37,7 @@ export function parrotHandlers(name: string, runtime: Runtime): HandlerMap {
     "Requests.answer": (input, principal) => runtime.answer(input, principal),
   }
   const streaming: Record<string, Streaming> = {
+    "Providers.signIn": (input, signal) => runtime.signIn(input, signal),
     "Sessions.watch": (input, signal) => runtime.watch(input, signal),
     "Sessions.watchList": (q, signal) => runtime.watchList(q, signal),
   }

@@ -18,6 +18,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
+import { firstUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 import { VERSION } from "../version"
 import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
@@ -86,6 +87,11 @@ export class CodexProvider implements Provider {
     return { ...process.env, ...this.o.env, CODEX_HOME: this.home }
   }
 
+  /** Forgets what the last probe found, so the next listing looks again. */
+  refresh() {
+    this.probed = undefined
+  }
+
   async info(): Promise<ProviderInfo> {
     if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
       this.probed = { at: Date.now(), info: this.probe() }
@@ -139,6 +145,29 @@ export class CodexProvider implements Provider {
     }
     await this.models().catch(() => {})
     return info
+  }
+
+  /**
+   * Runs `codex login --device-auth`: it prints a page and a code to enter there, and ends once the person has
+   * done so. The browser flow of `codex login` redirects to the machine it runs on, which is not the person's.
+   */
+  async signIn(flow: SignInFlow, signal: AbortSignal) {
+    await runLogin({
+      command: [...this.command, "login", "--device-auth"],
+      env: this.env(),
+      flow,
+      signal,
+      read: (out) => {
+        const url = firstUrl(out)
+        const code = /\b[A-Z0-9]{4,5}-[A-Z0-9]{4,6}\b/.exec(out)?.[0]
+        return { ...(url ? { url } : {}), ...(code ? { code } : {}), complete: !!url && !!code }
+      },
+      text: () => "Open the page and enter the code to sign in with your ChatGPT account.",
+    })
+  }
+
+  async signOut() {
+    await runShort([...this.command, "logout"], this.env())
   }
 
   /** Asks an app server which models there are, so they are listed before any session starts. */
