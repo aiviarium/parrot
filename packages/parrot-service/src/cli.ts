@@ -39,7 +39,7 @@ Options of serve:
                            claude-tui=claude; it runs in a terminal of the Rookery host (ROOKERY_NODE), whose
                            profile for the program reads its screen; repeat it for several
   --fake                   add the fake provider, a scripted agent for trying a client
-  --fake-sign-in           with the fake provider, start it signed out, so a client can try signing in
+  --fake-sign-in           with the fake provider, start it signed out, so a client can try signing in, with an account or a key
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
 
 Environment:
@@ -130,7 +130,7 @@ async function serve(args: string[]) {
     fail("--terminal needs the host's node in $ROOKERY_NODE, which the host sets")
   const builtin = [...builtinProviders(), ...acp, ...terminals]
   const fake = new FakeProvider({
-    ...(values["fake-sign-in"] ? { signedOut: true } : {}),
+    ...(values["fake-sign-in"] ? { signedOut: true, keySignIn: true } : {}),
     ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
   })
   // Without --provider the providers are the built-in ones as they are: an agent in a terminal named fake is not
