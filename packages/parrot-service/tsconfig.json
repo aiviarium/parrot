@@ -1,5 +1,11 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["bun"] },
-  "include": ["src", "test", "examples"]
+  "compilerOptions": {
+    "types": ["bun"],
+    "paths": {
+      "@rookery/api": ["../../deps/rookery/api/src/index.ts"],
+      "@rookery/sdk": ["../../deps/rookery/sdk/src/index.ts"]
+    }
+  },
+  "include": ["src", "test", "examples", "../../rookery-plugin/plugin.ts"]
 }

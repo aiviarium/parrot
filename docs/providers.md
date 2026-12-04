@@ -9,7 +9,8 @@ A provider runs one kind of agent CLI for the service. The service runs these:
 | `pi` | Pi, in RPC mode | [Pi](pi.md) |
 | `opencode` | opencode, through its server | [opencode](opencode.md) |
 | Any id | An ACP agent named with `--acp` | [ACP agents](acp.md) |
-| `fake` | None: a scripted agent, with `--fake` | [The fake provider](#the-fake-provider) |
+| Any id | A program with only a terminal screen, named with `--terminal` on a Rookery host | [Agents in terminals](rookery.md#agents-in-terminals) |
+| `fake` | None: a scripted agent, with `--fake` or `--provider fake` | [The fake provider](#the-fake-provider) |
 
  The runtime keeps ids, turns, the queue, requests, sequence numbers, the store and the watchers. So a provider stays a translation between one CLI and a small contract, `Provider` in `packages/parrot-service/src/provider.ts`.
 
@@ -49,7 +50,14 @@ The runtime drops what a sink reports once its run is over. A provider doesn't c
 
 ## The fake provider
 
-`parrot serve --fake` adds a scripted agent with no CLI and no model, for trying a client and for the tests. It acts out directives in double brackets, as the fake CLIs do:
+The fake provider is a scripted agent with no CLI and no model, for trying a client and for the tests. It doesn't need a sign-in and is always `ready`. Run it with one of these:
+
+| Command | Runs |
+| --- | --- |
+| `parrot serve --stdio --fake` | The fake provider beside the built-in ones |
+| `parrot serve --stdio --provider fake` | The fake provider alone, and any other provider named with `--provider` |
+
+Add `--memory` to keep nothing on disk. A client that lists providers then sees `fake`, and starts a session with `provider: "fake"` in any folder that exists. It acts out directives in double brackets, as the fake CLIs do:
 
 | Directive | Does |
 | --- | --- |

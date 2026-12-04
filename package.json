@@ -12,6 +12,7 @@
     "postinstall": "bun run --cwd deps/sparrow/packages/sparrow build"
   },
   "devDependencies": {
+    "@aiviarium/sparrow": "workspace:*",
     "@biomejs/biome": "2.6.7"
   }
 }

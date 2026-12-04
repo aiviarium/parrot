@@ -28,7 +28,8 @@ In the repository, `bun packages/parrot-service/src/cli.ts` runs the command.
 | `--memory` | Keep sessions in memory only |
 | `--provider ID` | Run this provider, and repeat it for several: `claude`, `codex`, `pi`, `opencode`, an `--acp` agent or `fake`. Every built-in provider and `--acp` agent by default |
 | `--acp ID=COMMAND` | Add an ACP agent as the provider `ID`, such as `gemini="gemini --experimental-acp"`. The command is split at spaces. Repeat it for several |
-| `--fake` | Add the fake provider |
+| `--terminal ID=COMMAND` | Add an agent with only a terminal screen as the provider `ID`, such as `claude-tui=claude`. It runs in a terminal of the Rookery host that started the service, so it needs `--stdio` and `ROOKERY_NODE`. Repeat it for several. See [Agents in terminals](../rookery.md#agents-in-terminals) |
+| `--fake` | Add the fake provider to the others. `--provider fake` runs it alone |
 | `--fake-transcripts DIR` | A folder of fake transcripts for the fake provider, which it adds too |
 
 With `--hub`, the service dials again whenever the session ends, waiting from half a second up to 30 seconds between tries. With `--stdio`, it serves until the parent ends the session, then exits. SIGINT and SIGTERM end it, stopping every CLI it started.
@@ -41,6 +42,7 @@ The service writes its log to standard error. On `--stdio`, standard output belo
 | --- | --- |
 | `PARROT_HUB_CREDENTIAL` | The node's link credential, when `--credential-file` is not given |
 | `XDG_STATE_HOME` | Where the state directory goes |
+| `ROOKERY_NODE` | The Rookery host's node, such as `host.web-1`, which rookeryd sets for a service it starts. `--terminal` calls the host's terminals through it |
 
 ## State
 

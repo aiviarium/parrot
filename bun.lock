@@ -5,6 +5,7 @@
     "": {
       "name": "@aiviarium/parrot",
       "devDependencies": {
+        "@aiviarium/sparrow": "workspace:*",
         "@biomejs/biome": "2.6.7",
       },
     },
