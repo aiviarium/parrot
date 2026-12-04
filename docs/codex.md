@@ -67,4 +67,4 @@ An attached thread follows its rollout while no app server of the service runs i
 
 The provider asks again after five minutes, and after a sign-in or sign-out.
 
-Signing in through the service runs `codex login --device-auth` as the account the service runs as: the step is a page to open and a code to enter there. See [Signing in](providers.md#signing-in).
+Signing in through the service runs `codex login --device-auth` as the account the service runs as: the step is a page to open and a code to enter there. The `key` method runs `codex login --with-api-key` with the key on its standard input. See [Signing in](providers.md#signing-in).

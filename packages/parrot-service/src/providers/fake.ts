@@ -38,7 +38,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
-import type { SignInFlow } from "../signin"
+import { askKey, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 
 export interface FakeOptions {
@@ -50,6 +50,8 @@ export interface FakeOptions {
   features?: Feature[]
   /** Starts signed out: its status is signedOut until the scripted sign-in flow has run. */
   signedOut?: boolean
+  /** Lists two ways to sign in, an account and an API key, and tells which one the sign-in used. */
+  keySignIn?: boolean
 }
 
 /** The scripted sign-in: a page to open with a code to enter there, then a code to paste back. */
@@ -80,12 +82,21 @@ export class FakeProvider implements Provider {
   readonly bindings: FakeBinding[] = []
 
   private signedIn: boolean
+  /** The key the last sign-in with the key method was given, for a test to see what reached the provider. */
+  key: string | undefined
 
   constructor(readonly options: FakeOptions = {}) {
     this.signedIn = !options.signedOut
   }
 
-  async signIn(flow: SignInFlow, signal: AbortSignal) {
+  async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+    if (method === "key") {
+      this.key = await askKey(flow, "Paste an API key for the fake agent.")
+      signal.throwIfAborted()
+      this.signedIn = true
+      return
+    }
+    this.key = undefined
     flow.show({
       text: "Open the page and enter the code to sign in to the fake agent.",
       url: FAKE_SIGN_IN.url,
@@ -102,6 +113,7 @@ export class FakeProvider implements Provider {
 
   async signOut() {
     this.signedIn = false
+    this.key = undefined
   }
 
   async info(): Promise<ProviderInfo> {
@@ -110,6 +122,15 @@ export class FakeProvider implements Provider {
       label: "Fake agent",
       status: this.signedIn ? (this.options.status ?? "ready") : "signedOut",
       ...(this.signedIn ? {} : { detail: "The fake agent is signed out: sign in through Providers.signIn" }),
+      ...(this.options.keySignIn
+        ? {
+            signInMethods: [
+              { id: "account", label: "Fake account" },
+              { id: "key", label: "Fake API key" },
+            ],
+          }
+        : {}),
+      ...(this.signedIn && this.options.keySignIn ? { credential: this.key ? "apiKey" : "account" } : {}),
       version: "1.0.0",
       features: [...(this.options.features ?? ALL)],
       models: [

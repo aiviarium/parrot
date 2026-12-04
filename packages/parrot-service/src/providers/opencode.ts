@@ -11,7 +11,6 @@ import {
   permissionReply,
 } from "@aiviarium/parrot-agents/opencode"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
-import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -23,7 +22,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
-import { plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
+import { askKey, plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { older, versionOf, within } from "./records"
 
 export interface OpencodeOptions {
@@ -188,6 +187,14 @@ const SIGN_IN_METHODS = [
   },
 ]
 
+/** The integrations opencode takes an API key for, with `--method key`: it asks for the key in a terminal. */
+const KEY_INTEGRATIONS = [
+  { id: "anthropic", label: "Anthropic" },
+  { id: "openai", label: "OpenAI" },
+]
+
+type Stored = { id: string; connections?: { type: string; id: string; method?: string }[] }[]
+
 export class OpencodeProvider implements Provider {
   readonly id = "opencode"
   private probed: { at: number; ttl: number; info: Promise<ProviderInfo> } | undefined
@@ -199,7 +206,7 @@ export class OpencodeProvider implements Provider {
   }
 
   env(): Record<string, string | undefined> {
-    return { ...process.env, ...agentKeys(), ...this.o.env }
+    return { ...process.env, ...this.o.env }
   }
 
   /** Forgets what the last probe found, so the next listing looks again. */
@@ -223,7 +230,16 @@ export class OpencodeProvider implements Provider {
       ...base,
       ...(base.status === "missing" || base.status === "unsupported"
         ? {}
-        : { signInMethods: SIGN_IN_METHODS.map(({ id, label, help }) => ({ id, label, help })) }),
+        : {
+            signInMethods: [
+              ...SIGN_IN_METHODS.map(({ id, label, help }) => ({ id, label, help })),
+              ...KEY_INTEGRATIONS.map((i) => ({
+                id: `${i.id}/key`,
+                label: `${i.label} API key`,
+                help: "Paste a key from the provider's console",
+              })),
+            ],
+          }),
       models: this.offer.models ?? base.models,
       commands: this.offer.commands ?? base.commands,
     }
@@ -231,6 +247,25 @@ export class OpencodeProvider implements Provider {
 
   /** Runs `opencode auth login <integration> --method <method>`, which prints a code to enter on a page. */
   async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+    const key = KEY_INTEGRATIONS.find((i) => `${i.id}/key` === method)
+    if (key) {
+      const secret = await askKey(
+        flow,
+        `Paste an ${key.label} API key. opencode keeps it in its own store, which only the agent account can read.`,
+      )
+      await runLogin({
+        command: [...this.command, "auth", "login", key.id, "--method", "key", "--standalone"],
+        env: this.env(),
+        flow,
+        signal,
+        terminal: true,
+        keys: [{ when: /Enter your .*API key/i, send: `${secret}\r` }],
+        secrets: [secret],
+        read: () => ({ complete: true }),
+        text: () => "",
+      })
+      return
+    }
     const how = SIGN_IN_METHODS.find((m) => m.id === method)
     if (!how) throw new Error(`no way to sign in called ${method}`)
     await runLogin({
@@ -251,8 +286,8 @@ export class OpencodeProvider implements Provider {
     })
   }
 
-  /** Removes every credential opencode stores, as `opencode auth list` names them, never what they hold. */
-  async signOut() {
+  /** What opencode stores, as `opencode auth list` names it: which integrations, and how, never what they hold. */
+  private async stored(): Promise<Stored> {
     const listed = await probe(
       [...this.command, "auth", "list", "--format", "json", "--standalone"],
       this.env(),
@@ -261,11 +296,12 @@ export class OpencodeProvider implements Provider {
       throw new Error(
         "opencode auth list failed: sign out with `opencode auth logout` as the account the service runs as",
       )
-    const stored = JSON.parse(listed.stdout) as {
-      id: string
-      connections?: { type: string; id: string }[]
-    }[]
-    for (const integration of stored)
+    return JSON.parse(listed.stdout) as Stored
+  }
+
+  /** Removes every credential opencode stores. */
+  async signOut() {
+    for (const integration of await this.stored())
       for (const c of integration.connections ?? [])
         if (c.type === "credential")
           await runShort(
@@ -313,6 +349,10 @@ export class OpencodeProvider implements Provider {
         detail: `opencode ${version} is older than ${OLDEST.join(".")}, whose server API the provider needs`,
       }
     await this.withServer(homedir(), (s) => this.learn(s)).catch(() => {})
+    const held = await this.stored()
+      .then((all) => all.flatMap((i) => i.connections ?? []).filter((c) => c.type === "credential"))
+      .catch(() => [])
+    if (held.length) info.credential = held.every((c) => c.method === "key") ? "apiKey" : "account"
     return info
   }
 

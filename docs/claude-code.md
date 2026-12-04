@@ -70,4 +70,4 @@ An attached session follows its transcript while no CLI of the service runs it, 
 
 The provider asks again after five minutes, and after a sign-in or sign-out. It reads only `loggedIn` from the status, never the account's details.
 
-Signing in through the service runs `claude auth login` as the account the service runs as: the step is the page to open, and the code it shows is pasted back and written to the CLI's standard input. See [Signing in](providers.md#signing-in).
+Signing in through the service runs `claude auth login` as the account the service runs as: the step is the page to open, and the code it shows is pasted back and written to the CLI's standard input. The `key` method takes an API key instead, which the service keeps for the account in a file only it can read, and gives to Claude Code in `ANTHROPIC_API_KEY`. See [Signing in](providers.md#signing-in).

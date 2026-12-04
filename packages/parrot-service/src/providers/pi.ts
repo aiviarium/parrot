@@ -7,7 +7,6 @@ import { join } from "node:path"
 import { type PiOffer, PiProtocol } from "@aiviarium/parrot-agents/pi"
 import { PiTranscript } from "@aiviarium/parrot-agents/pi-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
-import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -19,7 +18,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
-import { plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
+import { askKey, plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
 import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
 
@@ -57,6 +56,25 @@ const SIGN_IN_METHODS = [
   },
 ]
 
+/**
+ * The model providers Pi takes an API key for, which `pi auth login <provider> --api-key` asks for in a terminal
+ * and keeps in its auth file.
+ */
+const KEY_PROVIDERS = [
+  { id: "anthropic", label: "Anthropic" },
+  { id: "openai", label: "OpenAI" },
+  { id: "openrouter", label: "OpenRouter" },
+]
+
+const ALL_SIGN_IN_METHODS = [
+  ...SIGN_IN_METHODS,
+  ...KEY_PROVIDERS.map((p) => ({
+    id: `${p.id}/key`,
+    label: `${p.label} API key`,
+    help: "Paste a key from the provider's console",
+  })),
+]
+
 /** The code a device sign-in has the person enter on the page. */
 const DEVICE_CODE = /\bcode:\s*([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\b/
 
@@ -86,7 +104,7 @@ export class PiProvider implements Provider {
   }
 
   env(): Record<string, string | undefined> {
-    return { ...process.env, ...agentKeys(), ...this.o.env, PI_CODING_AGENT_DIR: this.agentDir }
+    return { ...process.env, ...this.o.env, PI_CODING_AGENT_DIR: this.agentDir }
   }
 
   learn(o: PiOffer) {
@@ -116,7 +134,7 @@ export class PiProvider implements Provider {
       ...base,
       ...(base.status === "missing" || base.status === "unsupported"
         ? {}
-        : { signInMethods: SIGN_IN_METHODS }),
+        : { signInMethods: ALL_SIGN_IN_METHODS }),
       models: this.offer.models ?? base.models,
       efforts: this.offer.efforts ?? base.efforts,
       commands: this.offer.commands ?? base.commands,
@@ -159,7 +177,18 @@ export class PiProvider implements Provider {
         detail:
           "Pi has no model it can use: sign in to a model provider through Providers.signIn, or run `pi auth login <provider>` as the account the service runs as, or set an API key",
       }
+    const credential = await this.credential()
+    if (credential) info.credential = credential
     return info
+  }
+
+  /** What Pi's auth file says it is signed in with, by the types of its entries, never what they hold. */
+  private async credential(): Promise<ProviderInfo["credential"]> {
+    const held = await readFile(join(this.agentDir, "auth.json"), "utf8")
+      .then((t) => Object.values(JSON.parse(t) as Record<string, { type?: string }>).map((c) => c?.type))
+      .catch(() => [] as (string | undefined)[])
+    if (!held.length) return undefined
+    return held.every((t) => t === "api_key") ? "apiKey" : "account"
   }
 
   /** Asks a Pi that keeps no session which models and thinking levels it offers. */
@@ -178,9 +207,31 @@ export class PiProvider implements Provider {
     }
   }
 
-  /** Runs `pi auth login <provider> --no-browser`, which refuses to run without a terminal. */
+  /**
+   * Runs `pi auth login <provider> --no-browser`, which refuses to run without a terminal. With an API key it
+   * runs `--api-key` instead, and types the key at the line that asks for it: a terminal shows nothing of it.
+   */
   async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
     if (!method) throw new Error("no model provider to sign in to")
+    const key = KEY_PROVIDERS.find((p) => `${p.id}/key` === method)
+    if (key) {
+      const secret = await askKey(
+        flow,
+        `Paste a ${key.label} API key. Pi keeps it in a file only the agent account can read.`,
+      )
+      await runLogin({
+        command: [...this.command, "auth", "login", key.id, "--api-key"],
+        env: this.env(),
+        flow,
+        signal,
+        terminal: true,
+        keys: [{ when: /API key:\s*$/, send: `${secret}\r` }],
+        secrets: [secret],
+        read: () => ({ complete: true }),
+        text: () => "",
+      })
+      return
+    }
     await runLogin({
       command: [...this.command, "auth", "login", method, "--no-browser"],
       env: this.env(),

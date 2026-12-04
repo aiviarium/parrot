@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Signing in with an API key: `SignInStep.secret`, optional, says that what the step asks for is a secret, which a client takes in a password input and the service keeps out of logs and errors. `Provider.credential`, optional, says whether a ready CLI is signed in with an account or an API key. Type `Credential`.
+- Claude Code and Codex now list sign-in methods, so a client has to name one in `SignInInput.method`, as it does for Pi and opencode. Nothing of 1.2.0 changed in the format.
+
 ## 1.2.0
 
 - `Provider.signInMethods`, optional: the ways to sign in to a CLI that signs in to several things, such as Pi to each of its model providers, and `SignInInput.method`, optional, which names one. Type `SignInMethod`.

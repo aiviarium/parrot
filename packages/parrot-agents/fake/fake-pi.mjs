@@ -7,7 +7,8 @@
 // model it can use, as a Pi signed in to nothing. With FAKE_PI_NEEDS_AUTH it has none until `auth.json` in the
 // agent folder holds a provider: `auth login <provider> --no-browser` (only in a terminal, as the real one) signs
 // in to anthropic (a page, then a code to paste: `fake-code`) or openai-codex (a page and a code to enter there,
-// done after FAKE_PI_LOGIN_MS, 300), and `auth logout <provider>` removes it. Plain Node (18+, no dependencies).
+// done after FAKE_PI_LOGIN_MS, 300), `auth login <provider> --api-key` asks for a key at a line, reads it with
+// no echo and keeps it as {"type":"api_key","key":...}, and `auth logout <provider>` removes a credential. Plain Node (18+, no dependencies).
 //
 //   [[text:Hello]]  [[slow:40]]  [[think:...]]  [[tool:notes_search {"query":"x"}]]  [[bash:echo hi]]
 //   [[edit:a.txt|old|new]]  [[confirm:Run the migration?]] (an extension's confirm dialog)
@@ -59,7 +60,22 @@ if (args[0] === "auth") {
       )
       process.exit(1)
     }
-    if (name === "openai-codex") {
+    if (args.includes("--api-key")) {
+      process.stdout.write(`Enter ${name} API key: `)
+      process.stdin.setRawMode(true)
+      let key = ""
+      for await (const chunk of process.stdin) {
+        key += chunk
+        if (/[\r\n]/.test(key)) break
+      }
+      key = key.split(/[\r\n]/)[0].trim()
+      if (!key) {
+        process.stderr.write("\nNo API key entered.\n")
+        process.exit(1)
+      }
+      saveCredential(name, { type: "api_key", key })
+      process.stdout.write(`\nSaved API key for ${name}.\n`)
+    } else if (name === "openai-codex") {
       process.stdout.write(
         "Select OpenAI Codex login method: Device code login (headless)\nOpen https://example.com/fake-pi/device and enter code: FAKE-12345\nWaiting for authentication...\n",
       )

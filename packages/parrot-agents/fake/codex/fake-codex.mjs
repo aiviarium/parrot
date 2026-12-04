@@ -10,7 +10,10 @@
 // step. The app server writes a rollout file in the real one's place and shape, and resumes a thread from
 // one another program wrote. `login status` says it is signed in, unless FAKE_CODEX_SIGNED_OUT is set. With
 // FAKE_CODEX_STATE, a file, it is signed in while the file exists: `login --device-auth` prints a page and a
-// code, creates the file after FAKE_CODEX_LOGIN_MS (300) as if the code had been entered, and `logout` removes
+// code, creates the file after FAKE_CODEX_LOGIN_MS (300) as if the code had been entered, `login --with-api-key`
+// reads a key from standard input and keeps it in the file ("api key: <key>", for a test to read; `login status`
+// then says an API key is configured, as the real one does, on its error output; with FAKE_CODEX_REJECT_KEY it
+// refuses the key and says which), and `logout` removes
 // it.
 //
 //   [[text:Hello there]]           streams the text, word by word
@@ -776,6 +779,20 @@ else if (args[0] === "logout") {
   await new Promise((r) => setTimeout(r, Number(process.env.FAKE_CODEX_LOGIN_MS ?? 300)))
   if (process.env.FAKE_CODEX_STATE) writeFileSync(process.env.FAKE_CODEX_STATE, "signed in\n")
   process.stdout.write("\nSuccessfully logged in\n")
+} else if (args[0] === "login" && args[1] === "--with-api-key") {
+  let key = ""
+  for await (const chunk of process.stdin) key += chunk
+  if (!key.trim()) {
+    process.stderr.write("No API key provided via stdin\n")
+    process.exit(1)
+  }
+  if (process.env.FAKE_CODEX_REJECT_KEY) {
+    // As a CLI may do: it says what it refused.
+    process.stderr.write(`Invalid API key: ${key.trim()}\n`)
+    process.exit(1)
+  }
+  if (process.env.FAKE_CODEX_STATE) writeFileSync(process.env.FAKE_CODEX_STATE, `api key: ${key.trim()}\n`)
+  process.stderr.write("Reading API key from stdin...\nAPI key saved.\n")
 } else if (args[0] === "login" && args[1] === "status") {
   if (
     process.env.FAKE_CODEX_STATE
@@ -784,6 +801,11 @@ else if (args[0] === "logout") {
   ) {
     process.stderr.write("Not logged in\n")
     process.exitCode = 1
-  } else process.stderr.write("Logged in using ChatGPT\n")
+  } else if (
+    process.env.FAKE_CODEX_STATE &&
+    readFileSync(process.env.FAKE_CODEX_STATE, "utf8").startsWith("api key")
+  )
+    process.stderr.write("API key configured - sk-made-***-fake\n")
+  else process.stderr.write("Logged in using ChatGPT\n")
 } else if (args[0] === "app-server") appServer()
 else import("./tui.mjs").then((m) => m.tui(args))
