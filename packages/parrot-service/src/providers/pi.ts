@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { type PiOffer, PiProtocol } from "@aiviarium/parrot-agents/pi"
 import { PiTranscript } from "@aiviarium/parrot-agents/pi-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -83,7 +84,7 @@ export class PiProvider implements Provider {
   }
 
   env(): Record<string, string | undefined> {
-    return { ...process.env, ...this.o.env, PI_CODING_AGENT_DIR: this.agentDir }
+    return { ...process.env, ...agentKeys(), ...this.o.env, PI_CODING_AGENT_DIR: this.agentDir }
   }
 
   learn(o: PiOffer) {

@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { type CodexOffer, CodexProtocol } from "@aiviarium/parrot-agents/codex"
 import { CodexTranscript } from "@aiviarium/parrot-agents/codex-transcript"
 import type { Answer, Choice, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -84,7 +85,13 @@ export class CodexProvider implements Provider {
   }
 
   env(): Record<string, string | undefined> {
-    return { ...process.env, ...this.o.env, CODEX_HOME: this.home }
+    // Codex is given its key by `codex login --with-api-key`, which keeps it in its own store.
+    return {
+      ...process.env,
+      ...agentKeys(process.env, ["OPENAI_API_KEY"]),
+      ...this.o.env,
+      CODEX_HOME: this.home,
+    }
   }
 
   /** Forgets what the last probe found, so the next listing looks again. */
