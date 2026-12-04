@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
-import plugin from "../../../rookery-plugin/plugin"
+import plugin, { migrate } from "../../../rookery-plugin/plugin"
 import { rookeryConfig } from "../src/rookery-config"
 
 const dir = join(import.meta.dir, "../../../rookery-plugin")
@@ -68,7 +68,7 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.9.0",
+      version: "0.9.1",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
@@ -203,5 +203,40 @@ describe("the Rookery plugin", () => {
       expect(content).toContain("match:")
     }
     expect(profiles.some((p) => p.includes("claude") || p.includes("codex"))).toBe(false)
+  })
+})
+
+describe("the plugin's migrate", () => {
+  test("drops the fields 0.9.0 removed and keeps the rest", () => {
+    expect(
+      migrate("service", "0.8.1", {
+        ref: "0123456789abcdef0123456789abcdef01234567",
+        terminals: [],
+        fake: true,
+      }),
+    ).toEqual({
+      fake: true,
+    })
+    expect(
+      migrate("agents", "0.8.1", { claude: true, codex: false, anthropic_api_key: "", openai_api_key: "" }),
+    ).toEqual({
+      claude: true,
+      codex: false,
+    })
+  })
+  test("leaves a config that already fits as it is", () => {
+    expect(migrate("agents", "0.9.0", { claude: true })).toEqual({ claude: true })
+    expect(migrate("other", "0.1.0", { ref: "x" })).toEqual({ ref: "x" })
+  })
+  test("what it leaves of an old config fits each feature's config", () => {
+    const old: Record<string, string[]> = {
+      service: ["ref", "terminals"],
+      agents: ["anthropic_api_key", "openai_api_key", "gemini_api_key"],
+    }
+    for (const f of plugin.features ?? []) {
+      const fields = f.config?.desc.kind === "struct" ? Object.keys(f.config.desc.fields) : []
+      const before = Object.fromEntries([...fields, ...(old[f.id] ?? [])].map((k) => [k, null]))
+      expect(Object.keys(migrate(f.id, "0.8.1", before)).sort()).toEqual([...fields].sort())
+    }
   })
 })
