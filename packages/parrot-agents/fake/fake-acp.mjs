@@ -3,7 +3,7 @@
 // published schema (@agentclientprotocol/sdk 2.6.0) and of what `claude-agent-acp` 0.107.0 sends, and
 // does what the message says. Plain Node (18+, no dependencies).
 //
-//   [[text:Hello]]  [[slow:40]]  [[think:...]]  [[tool:notes_search {"query":"x"}]] (a tool of the MCP server the session was given)
+//   [[text:Hello]]  [[unnamed:Hello]] (text chunks without a message id)  [[slow:40]]  [[think:...]]  [[tool:notes_search {"query":"x"}]] (a tool of the MCP server the session was given)
 //   [[bash:touch a.txt]] (asks with session/request_permission)  [[edit:a.txt|old|new]] (an edit with its diff)
 //   [[plan:One|Two]]  [[hold]] (waits until cancelled)  [[settings]] (says the mode and model)  [[sleep:2000]]
 //   [[recall]]  [[crash]]  [[refuse]]
@@ -48,11 +48,11 @@ const config = () => [
   },
 ]
 
-async function stream(text, delay) {
-  const messageId = `msg_${randomUUID().slice(0, 8)}`
+async function stream(text, delay, named = true) {
+  const messageId = named ? { messageId: `msg_${randomUUID().slice(0, 8)}` } : {}
   for (const w of text.split(/(?<= )/)) {
     if (turn?.cancelled) break
-    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: w }, messageId })
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: w }, ...messageId })
     if (delay) await sleep(delay)
   }
   return text
@@ -97,6 +97,9 @@ async function prompt(id, params) {
     switch (op) {
       case "text":
         await stream(a, delay)
+        break
+      case "unnamed":
+        await stream(a, delay, false)
         break
       case "slow":
         delay = Number(a) || 0

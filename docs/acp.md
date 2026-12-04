@@ -10,9 +10,9 @@ The command is split at spaces, with no shell. The provider was checked against 
 
 ## How it runs the agent
 
-Each session gets an agent process of its own, started in the session's folder in a process group of its own. The provider sends `initialize`, offering no file system and no terminal, since the agent runs on the same machine and uses its own. It then calls `session/new`, or `session/resume` or `session/load` for a stopped session, whichever the agent can. A load replays the history, which the service has already, so the replay is dropped.
+Each session gets an agent process of its own, started in the session's folder in a process group of its own. The provider sends `initialize` and doesn't offer a file system or a terminal, since the agent runs on the same machine and uses its own. It then calls `session/new`, or `session/resume` or `session/load` for a stopped session, whichever the agent can. A load replays the history, which the service has already, so the replay is dropped.
 
-A prompt is `session/prompt`, which answers when the turn ends. ACP has no way to add to a running turn, so a prompt sent during a turn waits in the queue. An interrupt is `session/cancel`, and the provider answers the agent's open permission requests with `cancelled`.
+A prompt is `session/prompt`, which answers when the turn ends. ACP has no way to add to a running turn, so a prompt sent during a turn waits in the queue. An interrupt is `session/cancel`, and every open permission request gets `cancelled` as its answer.
 
 ## What it reports
 
@@ -42,4 +42,4 @@ The provider starts the agent and sends `initialize` to check it. The agent's na
 | `error` | The agent does not answer `initialize` |
 | `ready` | Otherwise |
 
-The provider asks again after five minutes. ACP agents keep no records Parrot can read, so their sessions can't be discovered or attached.
+The provider asks again after five minutes, or after 30 seconds when the agent was missing or did not answer. ACP agents don't keep records Parrot can read, so their sessions can't be discovered or attached.

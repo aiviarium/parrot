@@ -28,6 +28,8 @@ export interface AcpAgent {
 }
 
 const PROBE_TTL_MS = 5 * 60_000
+/** A probe that found no agent, or one that did not answer, is kept for less: it may be installed meanwhile. */
+const FAILED_PROBE_TTL_MS = 30_000
 const START_TIMEOUT_MS = 120_000
 
 /** An ACP agent named on the command line as `ID=COMMAND`, the command split at spaces. */
@@ -48,7 +50,7 @@ export function acpAgent(spec: string): AcpAgent {
 
 export class AcpProvider implements Provider {
   readonly id: string
-  private probed: { at: number; info: Promise<ProviderInfo> } | undefined
+  private probed: { at: number; ttl: number; info: Promise<ProviderInfo> } | undefined
   private offer: { models?: Choice[]; efforts?: Choice[]; modes?: Choice[]; commands?: Command[] } = {}
 
   constructor(readonly agent: AcpAgent) {
@@ -67,8 +69,13 @@ export class AcpProvider implements Provider {
   }
 
   async info(): Promise<ProviderInfo> {
-    if (!this.probed || Date.now() - this.probed.at > PROBE_TTL_MS)
-      this.probed = { at: Date.now(), info: this.probe() }
+    if (!this.probed || Date.now() - this.probed.at > this.probed.ttl) {
+      const probed = { at: Date.now(), ttl: PROBE_TTL_MS, info: this.probe() }
+      void probed.info.then((i) => {
+        if (i.status !== "ready") probed.ttl = FAILED_PROBE_TTL_MS
+      })
+      this.probed = probed
+    }
     const base = await this.probed.info
     const live: Feature[] = []
     if (this.offer.models) live.push("liveModel")

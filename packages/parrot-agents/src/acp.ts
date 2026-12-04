@@ -83,6 +83,11 @@ export class AcpProtocol {
   private readonly tools = new Map<string, ItemBody["variant"]>()
   private turn = 0
   private chunk = 0
+  /**
+   * A key of this run of the agent, in the ids made here: the agent's own request ids and the counters start
+   * again in every process, and a session's ids must stay unique across its runs.
+   */
+  readonly run = crypto.randomUUID().slice(0, 8)
   private configIds: { model?: string; effort?: string } = {}
   private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
   private running = false
@@ -395,7 +400,7 @@ export class AcpProtocol {
       return
     }
     const call = p.toolCall ?? {}
-    const id = `acp-perm-${raw}`
+    const id = `acp-${this.run}-perm-${raw}`
     this.pending.set(id, raw)
     const input: Json = call.rawInput ?? {}
     const choices: AnswerChoice[] = ((p.options ?? []) as Json[]).map((o) => ({
@@ -465,7 +470,7 @@ export class AcpProtocol {
         return
       }
       case "plan":
-        return this.sink.item(`acp-plan-${this.turn}`, {
+        return this.sink.item(`acp-${this.run}-plan-${this.turn}`, {
           variant: "plan",
           value: {
             steps: ((u.entries ?? []) as Json[]).map((e) => ({
@@ -511,7 +516,7 @@ export class AcpProtocol {
         return
       case "notice":
         if (u.message || u.text)
-          this.sink.item(`acp-notice-${++this.chunk}`, {
+          this.sink.item(`acp-${this.run}-notice-${++this.chunk}`, {
             variant: "notice",
             value: { level: "info", text: String(u.message ?? u.text) },
           })
@@ -532,7 +537,7 @@ export class AcpProtocol {
     if (c.type !== "text" || !c.text) return
     const id = u.messageId
       ? `${u.messageId}:${kind === "assistant" ? "t" : "r"}`
-      : (this.current[kind] ?? `acp-${kind}-${this.turn}-${++this.chunk}`)
+      : (this.current[kind] ?? `acp-${this.run}-${kind}-${this.turn}-${++this.chunk}`)
     if (this.current[kind] === id) {
       this.sink.delta(id, "text", String(c.text))
       return

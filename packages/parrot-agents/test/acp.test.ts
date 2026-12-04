@@ -137,7 +137,7 @@ describe("AcpProtocol", () => {
         ],
       },
     })
-    expect(sink.requests.get("acp-perm-0")).toEqual({
+    expect(sink.requests.get(`acp-${p.run}-perm-0`)).toEqual({
       open: true,
       item: "t1",
       body: {
@@ -153,7 +153,7 @@ describe("AcpProtocol", () => {
         },
       },
     })
-    p.answer("acp-perm-0", { choice: "allow", answers: [] })
+    p.answer(`acp-${p.run}-perm-0`, { choice: "allow", answers: [] })
     expect(written.at(-1)).toEqual({
       jsonrpc: "2.0",
       id: 0,
@@ -236,7 +236,7 @@ describe("AcpProtocol", () => {
         status: "running",
       },
     })
-    expect(sink.items.get("acp-plan-0")!.body.value).toEqual({
+    expect(sink.items.get(`acp-${p.run}-plan-0`)!.body.value).toEqual({
       steps: [
         { text: "One", status: "completed" },
         { text: "Two", status: "inProgress" },
@@ -263,7 +263,7 @@ describe("AcpProtocol", () => {
       { jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "s1" } },
       { jsonrpc: "2.0", id: "x", result: { outcome: { outcome: "cancelled" } } },
     ])
-    expect(sink.requests.get("acp-perm-x")!.open).toBe(false)
+    expect(sink.requests.get(`acp-${p.run}-perm-x`)!.open).toBe(false)
     p.message({ jsonrpc: "2.0", id: 1, result: { stopReason: "cancelled" } })
     await flush()
     await p.send(prompt("again"))
@@ -273,6 +273,20 @@ describe("AcpProtocol", () => {
       ["interrupted", undefined],
       ["failed", "The agent refused to go on."],
     ])
+  })
+
+  test("ids it makes carry a key of the run, so a new process does not reuse them", async () => {
+    const a = setup()
+    const b = setup()
+    expect(a.p.run).toMatch(/^[0-9a-f]{8}$/)
+    expect(a.p.run).not.toBe(b.p.run)
+    for (const { p, update } of [a, b]) {
+      p.sessionId = "s1"
+      await p.send(prompt("go"))
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } })
+    }
+    expect([...a.sink.items.keys()]).toEqual([`acp-${a.p.run}-assistant-1-1`])
+    expect([...b.sink.items.keys()]).toEqual([`acp-${b.p.run}-assistant-1-1`])
   })
 
   test("file system and terminal requests are refused", () => {
