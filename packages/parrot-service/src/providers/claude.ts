@@ -1,7 +1,7 @@
 // Claude Code, in its programmatic mode: `claude -p` speaking stream-json on standard input and output, with
 // permission prompts sent to us as control requests (`--permission-prompt-tool stdio`). Sessions started
 // elsewhere are read from the CLI's transcripts under `~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`.
-import { open as openFile, readdir, stat } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { type ClaudeOffer, ClaudeProtocol, INHERITED } from "@aiviarium/parrot-agents/claude"
@@ -20,6 +20,7 @@ import type {
   TurnEnd,
 } from "../provider"
 import { LineTail } from "../tail"
+import { headLines, older, QUIET, versionOf, within } from "./records"
 
 export interface ClaudeOptions {
   /** The command that runs Claude Code. `claude` on the PATH by default. */
@@ -141,16 +142,15 @@ export class ClaudeProvider implements Provider {
         detail: `${this.command[0]} --version failed: install Claude Code, or put it on the PATH`,
       }
     }
-    const version = v.stdout.match(/\d+\.\d+\.\d+/)?.[0]
+    const { version, parts } = versionOf(v.stdout)
     if (version) info.version = version
-    const [major = 0, minor = 0, patch = 0] = (version ?? "0.0.0").split(".").map(Number)
-    if (major < 2 || (major === 2 && minor < 1))
+    if (older(parts, [2, 1, 0]))
       return {
         ...info,
         status: "unsupported",
         detail: `Claude Code ${version} is older than 2.1, which the provider needs`,
       }
-    if (major === 2 && minor === 1 && patch < 300) info.modes = OLD_MODES
+    if (older(parts, [2, 1, 300])) info.modes = OLD_MODES
     const env = this.env()
     if (!env.ANTHROPIC_API_KEY && !env.CLAUDE_CODE_OAUTH_TOKEN) {
       // Only `loggedIn` is read, so the account's details stay out of the service.
@@ -256,48 +256,17 @@ export class ClaudeProvider implements Provider {
 
 /** The session's folder and title, from the start of its transcript. */
 async function describe(path: string): Promise<{ cwd?: string; title?: string }> {
-  const f = await openFile(path, "r").catch(() => undefined)
-  if (!f) return {}
-  try {
-    const buf = Buffer.alloc(HEAD_BYTES)
-    const { bytesRead } = await f.read(buf, 0, HEAD_BYTES, 0)
-    const lines = buf.subarray(0, bytesRead).toString("utf8").split("\n")
-    if (bytesRead === HEAD_BYTES) lines.pop()
-    const reader = new ClaudeTranscript(QUIET)
-    for (const l of lines) {
-      reader.line(l)
-      if (reader.meta.cwd && reader.meta.title) break
-    }
-    return reader.meta
-  } finally {
-    await f.close()
+  const reader = new ClaudeTranscript(QUIET)
+  for (const l of await headLines(path, HEAD_BYTES)) {
+    reader.line(l)
+    if (reader.meta.cwd && reader.meta.title) break
   }
+  return reader.meta
 }
 
 /** The sink with the mode `default` reported as `manual`. */
 function renamingDefault(sink: Sink): Sink {
   return { ...sink, settings: (s) => sink.settings(s.mode === "default" ? { ...s, mode: "manual" } : s) }
-}
-
-/** A sink that drops everything, for reading a transcript's description alone. */
-const QUIET: Sink = {
-  item() {},
-  patch() {},
-  delta() {},
-  removed() {},
-  request() {},
-  withdrawn() {},
-  turnStarted() {},
-  turnEnded() {},
-  usage() {},
-  native() {},
-  settings() {},
-  exited() {},
-}
-
-function within(path: string, folder: string) {
-  const f = folder.replace(/\/$/, "")
-  return path === f || path.startsWith(`${f}/`)
 }
 
 /** One run of `claude -p` for a session. */

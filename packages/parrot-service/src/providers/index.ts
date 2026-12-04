@@ -2,7 +2,8 @@
 // whose CLI is not installed is listed as missing.
 import type { Provider } from "../provider"
 import { ClaudeProvider } from "./claude"
+import { CodexProvider } from "./codex"
 
 export function builtinProviders(): Provider[] {
-  return [new ClaudeProvider()]
+  return [new ClaudeProvider(), new CodexProvider()]
 }

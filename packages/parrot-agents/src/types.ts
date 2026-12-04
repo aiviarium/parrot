@@ -85,18 +85,3 @@ export interface DriverInput {
   context?: ContextText[]
   attachments?: Attachment[]
 }
-
-/** What reading one transcript line found. */
-export interface LineResult {
-  /** A prompt the CLI got. */
-  user?: string
-  /** The CLI finished a turn. */
-  turnDone?: boolean
-  /** The CLI's session id, where the transcript says it. */
-  cliSession?: string
-}
-
-/** Reads a session transcript one line at a time. */
-export interface TranscriptReader {
-  line(text: string): LineResult | undefined
-}

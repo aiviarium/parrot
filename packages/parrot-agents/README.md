@@ -2,8 +2,8 @@
 
 `@aiviarium/parrot-agents` has translators between the wire protocols of agent CLIs and the `parrot.agents`
 model. Each translator reads the CLI's messages and turns them into items, requests and the ends of turns.
-The Claude Code translator reports them to a `Sink` (`./sink`), the object the Parrot service gives each
-run of a CLI; the others report to the older `Reporter`. A translator does not start processes or own any
+The Claude Code and Codex translators report them to a `Sink` (`./sink`), the object the Parrot service
+gives each run of a CLI; the others report to the older `Reporter`. A translator does not start processes or own any
 I/O, so you can feed it recorded lines in a test.
 
 The package depends only on the types of `@aiviarium/parrot-api`. The modules are TypeScript sources, and
@@ -28,10 +28,8 @@ Each module header describes the messages it sends and reads.
 
 Claude Code and Codex write a transcript file for every session. `ClaudeTranscript` and `CodexTranscript`
 read it one line at a time (`line(text)`) and pass the content to the same translator that reads the live
-protocol, so items look the same whichever source they come from. `ClaudeTranscript` reports prompts and
-the ends of turns to its sink, and keeps the session's id, folder and title in `meta`. A line of
-`CodexTranscript` returns a `LineResult` when it says something the reader cannot report as an item: a
-prompt, the end of a turn or the CLI's session id.
+protocol, so items look the same whichever source they come from. Both report prompts and the ends of
+turns to their sink, and keep the session's id, folder and title in `meta`.
 `threadItem` converts a Codex rollout item to the app-server's shape.
 
 ## Fake CLIs

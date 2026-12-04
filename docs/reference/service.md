@@ -26,7 +26,7 @@ In the repository, `bun packages/parrot-service/src/cli.ts` runs the command.
 | `--credential-file FILE` | The node's link credential. Without it, `PARROT_HUB_CREDENTIAL` |
 | `--state-dir DIR` | Where sessions are kept. `$XDG_STATE_HOME/parrot` by default, or `~/.local/state/parrot` |
 | `--memory` | Keep sessions in memory only |
-| `--provider ID` | Run this provider, and repeat it for several: `claude` or `fake`. Every built-in provider by default |
+| `--provider ID` | Run this provider, and repeat it for several: `claude`, `codex` or `fake`. Every built-in provider by default |
 | `--fake` | Add the fake provider |
 | `--fake-transcripts DIR` | A folder of fake transcripts for the fake provider, which it adds too |
 
