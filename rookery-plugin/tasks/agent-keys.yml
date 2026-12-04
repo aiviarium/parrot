@@ -1,0 +1,110 @@
+---
+# API keys for the agent CLIs, from the `agents` feature's secret fields. A key reaches the host as a task
+# variable only while this apply runs. Every task that reads one sets `no_log: true` and `diff: false`,
+# no key is ever in a command's arguments, and a key is stored only where the agent account alone can read it:
+#   - ~/.config/parrot/agents.env (0600), which the Parrot service adds to each CLI it starts, and
+#   - Codex's own credential store, written by `codex login --with-api-key` reading the key on standard input.
+- name: Check that each API key is one word
+  ansible.builtin.assert:
+    that:
+      - rookery_parrot_anthropic_api_key | default('') is not search('\s')
+      - rookery_parrot_openai_api_key | default('') is not search('\s')
+      - rookery_parrot_gemini_api_key | default('') is not search('\s')
+    quiet: true
+    fail_msg: An API key is one word, with no spaces or line breaks in it.
+  no_log: true
+  diff: false
+- name: Find where the agent's API key file goes
+  ansible.builtin.set_fact:
+    rookery_agents_keys_dir: "{{ rookery_agents_home }}/.config/parrot"
+    rookery_agents_keys_file: "{{ rookery_agents_home }}/.config/parrot/agents.env"
+    rookery_agents_keys_any: "{{ ((rookery_parrot_anthropic_api_key | default('')) ~ (rookery_parrot_openai_api_key | default('')) ~ (rookery_parrot_gemini_api_key | default(''))) | length > 0 }}"
+  no_log: true
+  diff: false
+- name: Ensure the agent's config folder exists
+  ansible.builtin.file:
+    path: "{{ rookery_agents_home }}/.config"
+    state: directory
+    owner: "{{ rookery_user }}"
+    group: "{{ rookery_user }}"
+  no_log: true
+  diff: false
+  when: rookery_agents_keys_any | bool
+- name: Ensure the folder of the API key file exists, closed to others
+  ansible.builtin.file:
+    path: "{{ rookery_agents_keys_dir }}"
+    state: directory
+    owner: "{{ rookery_user }}"
+    group: "{{ rookery_user }}"
+    mode: "0700"
+  no_log: true
+  diff: false
+  when: rookery_agents_keys_any | bool
+- name: Write the agent's API key file, readable by the agent only
+  ansible.builtin.copy:
+    dest: "{{ rookery_agents_keys_file }}"
+    content: "{{ rookery_agents_key_lines | join('\n') }}\n"
+    owner: "{{ rookery_user }}"
+    group: "{{ rookery_user }}"
+    mode: "0600"
+  vars:
+    rookery_agents_key_lines: >-
+      {{ (['ANTHROPIC_API_KEY=' ~ rookery_parrot_anthropic_api_key] if (rookery_parrot_anthropic_api_key | default('') | length) > 0 else [])
+      + (['OPENAI_API_KEY=' ~ rookery_parrot_openai_api_key] if (rookery_parrot_openai_api_key | default('') | length) > 0 else [])
+      + (['GEMINI_API_KEY=' ~ rookery_parrot_gemini_api_key] if (rookery_parrot_gemini_api_key | default('') | length) > 0 else []) }}
+  no_log: true
+  diff: false
+  when: rookery_agents_keys_any | bool
+- name: Remove the agent's API key file when no key is set
+  ansible.builtin.file:
+    path: "{{ rookery_agents_keys_file }}"
+    state: absent
+  no_log: true
+  diff: false
+  when: not (rookery_agents_keys_any | bool)
+
+# Codex does not read the key from the environment, so it is put into its own store, as the agent.
+- name: Look for Codex's API key marker
+  ansible.builtin.stat:
+    path: /var/lib/parrot-agents/codex-api-key
+  register: rookery_agents_codex_key_marker
+  no_log: true
+  diff: false
+- name: Give Codex the OpenAI API key on its standard input
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ rookery_user }}", --, /usr/local/bin/codex, login, --with-api-key]
+    stdin: "{{ rookery_parrot_openai_api_key }}"
+  environment:
+    HOME: "{{ rookery_agents_home }}"
+  changed_when: false
+  no_log: true
+  diff: false
+  when: (rookery_parrot_codex | default(true) | bool) and (rookery_parrot_openai_api_key | default('') | length) > 0
+- name: Record that Codex was given an API key
+  ansible.builtin.copy:
+    content: "managed by parrot/agents\n"
+    dest: /var/lib/parrot-agents/codex-api-key
+    mode: "0644"
+  no_log: true
+  diff: false
+  when: (rookery_parrot_codex | default(true) | bool) and (rookery_parrot_openai_api_key | default('') | length) > 0
+- name: Sign Codex out when the key it was given is cleared
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ rookery_user }}", --, /usr/local/bin/codex, logout]
+  environment:
+    HOME: "{{ rookery_agents_home }}"
+  changed_when: true
+  failed_when: false
+  no_log: true
+  diff: false
+  when:
+    - rookery_parrot_codex | default(true) | bool
+    - rookery_parrot_openai_api_key | default('') | length == 0
+    - rookery_agents_codex_key_marker.stat.exists
+- name: Forget that Codex was given an API key
+  ansible.builtin.file:
+    path: /var/lib/parrot-agents/codex-api-key
+    state: absent
+  no_log: true
+  diff: false
+  when: rookery_parrot_openai_api_key | default('') | length == 0

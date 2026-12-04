@@ -7,6 +7,7 @@ import { basename, join } from "node:path"
 import { type ClaudeOffer, ClaudeProtocol, INHERITED } from "@aiviarium/parrot-agents/claude"
 import { ClaudeTranscript } from "@aiviarium/parrot-agents/claude-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -102,6 +103,7 @@ export class ClaudeProvider implements Provider {
   env(): Record<string, string | undefined> {
     const env: Record<string, string | undefined> = {
       ...process.env,
+      ...agentKeys(),
       ...this.o.env,
       CLAUDE_CONFIG_DIR: this.configDir,
     }
