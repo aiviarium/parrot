@@ -1,67 +1,104 @@
-// The Agent Client Protocol (https://agentclientprotocol.com, protocol version 1), as a client of any
-// ACP agent (OpenCode, Claude Agent ACP, Gemini CLI and others): JSON-RPC 2.0, one message per line over
-// the agent's stdio. Checked against the published schema (`@agentclientprotocol/sdk` 2.6.0,
+// The Agent Client Protocol (https://agentclientprotocol.com, protocol version 1), as a client of any ACP
+// agent (Claude Agent ACP, Gemini CLI, opencode and others): JSON-RPC 2.0, one message per line over the
+// agent's stdio. Checked against the published schema (`@agentclientprotocol/sdk` 2.6.0,
 // schema/v1/schema.json) and by running `@agentclientprotocol/claude-agent-acp` 0.107.0.
 //
 // - We ask: `initialize` (we offer no file system and no terminal: the agent runs on the same machine and
-//   uses its own), `session/new` (with an MCP server over HTTP and a token in a header),
-//   `session/resume` (no replay) or `session/load` (replays the history as updates, which are dropped
-//   until it answers), `session/prompt` (answers when the turn ends, with a stop reason and usage),
-//   `session/set_mode`, `session/set_config_option` (model, reasoning level), and the `session/cancel`
-//   notification.
+//   uses its own), `session/new`, `session/resume` (no replay) or `session/load` (replays the history as
+//   updates, which are dropped until it answers: the service keeps the history), `session/prompt`
+//   (answers when the turn ends, with a stop reason and usage), `session/set_mode`,
+//   `session/set_config_option` (model, reasoning level), and the `session/cancel` notification.
 // - It tells: `session/update` with agent message and thought chunks, tool calls and their updates, plans,
 //   available commands, mode and config option changes, usage.
-// - It asks: `session/request_permission` (options allow_once, allow_always, reject_once, reject_always).
-//   File system and terminal requests are refused: we did not offer them.
-import type { AgentOption, Answer, Capabilities, DriverInput, HarnessCommand, Usage } from "./types"
-
-export interface Reporter {
-  item(item: { id: string; kind: string; [k: string]: unknown }): void
-  delta(id: string, text: string, field?: string): void
-  patch(id: string, patch: Record<string, unknown>): void
-  meta(meta: {
-    cliSession?: string
-    model?: string
-    effort?: string
-    mode?: string
-    capabilities?: Capabilities
-    usage?: Usage
-  }): void
-  turnEnd(error?: string): void
-}
+// - It asks: `session/request_permission`, with options of kinds allow_once, allow_always, reject_once and
+//   reject_always. File system and terminal requests are refused: we did not offer them.
+//
+// `AcpProtocol` turns that into parrot.agents items and requests on a Sink.
+import type {
+  Answer,
+  AnswerChoice,
+  Choice,
+  Command,
+  FileEdit,
+  ItemBody,
+  StepStatus,
+  Usage,
+} from "@aiviarium/parrot-api"
+import type { PromptPayload, Sink, TurnEnd } from "./sink"
 
 type Json = Record<string, any>
 
-const OUTPUT_MAX = 20_000
+const OUTPUT_MAX = 64 * 1024
 
-interface Pending {
-  raw: string | number
-  options: Array<{ optionId: string; kind: string; name: string }>
+/** What the agent says it offers. */
+export interface AcpOffer {
+  models?: Choice[]
+  efforts?: Choice[]
+  modes?: Choice[]
+  commands?: Command[]
+}
+
+export interface AcpOptions {
+  onTurnEnd?: (end: TurnEnd) => void
+  onOffer?: (offer: AcpOffer) => void
+}
+
+/** What the agent can do, from its `initialize` answer. */
+export interface AcpAbilities {
+  images: boolean
+  files: boolean
+  resume: boolean
+  load: boolean
+}
+
+export function abilities(init: Json): AcpAbilities {
+  const caps = init.agentCapabilities ?? {}
+  return {
+    images: !!caps.promptCapabilities?.image,
+    files: !!caps.promptCapabilities?.embeddedContext,
+    resume: !!caps.sessionCapabilities?.resume,
+    load: !!caps.loadSession,
+  }
+}
+
+/** The `initialize` request, the same for a session and a probe. */
+export const INITIALIZE = {
+  protocolVersion: 1,
+  clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+  clientInfo: { name: "parrot", title: "Parrot", version: "0.1.0" },
 }
 
 export class AcpProtocol {
-  readonly pending = new Map<string, Pending>()
+  /** Open permission requests, by request id, with the agent's request id. */
+  readonly pending = new Map<string, string | number>()
   private readonly waiting = new Map<string, { resolve: (v: Json) => void; reject: (e: Error) => void }>()
   private counter = 0
-  capabilities: Capabilities
   sessionId: string | undefined
   agent: Json = {}
-  /** While `session/load` replays the history: its updates are in the log already. */
+  can: AcpAbilities = { images: false, files: false, resume: false, load: false }
+  /** While `session/load` replays the history, which the service has already. */
   private replaying = false
   /** The item streaming now, by kind, so chunks without a message id go on in it. */
   private current: { assistant?: string; reasoning?: string } = {}
+  private readonly tools = new Map<string, ItemBody["variant"]>()
   private turn = 0
   private chunk = 0
+  /**
+   * A key of this run of the agent, in the ids made here: the agent's own request ids and the counters start
+   * again in every process, and a session's ids must stay unique across its runs.
+   */
+  readonly run = crypto.randomUUID().slice(0, 8)
   private configIds: { model?: string; effort?: string } = {}
-  usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }
+  private running = false
+  mode: string | undefined
+  model: string | undefined
 
   constructor(
-    private readonly out: Reporter,
+    private readonly sink: Sink,
     private readonly write: (line: string) => void,
-    base: Capabilities,
-  ) {
-    this.capabilities = { ...base }
-  }
+    private readonly opts: AcpOptions = {},
+  ) {}
 
   request(method: string, params: Json = {}, timeoutMs = 120_000): Promise<Json> {
     const id = ++this.counter
@@ -96,87 +133,70 @@ export class AcpProtocol {
     this.waiting.clear()
   }
 
-  /** initialize, then a new session or the old one. */
-  async open(opts: {
+  get busy() {
+    return this.running
+  }
+
+  /** initialize, then a new session or the old one, then the mode and model asked for. */
+  async open(o: {
     cwd: string
     resume?: string
-    mcp?: { name: string; url: string; token: string }
     model?: string
+    effort?: string
     mode?: string
   }): Promise<string> {
-    const init = await this.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "parrot", title: "Parrot", version: "0.1.0" },
-    })
-    this.agent = init
-    const caps = init.agentCapabilities ?? {}
-    this.capabilities.images = !!caps.promptCapabilities?.image
-    this.capabilities.files = !!caps.promptCapabilities?.embeddedContext
-    const canResume = !!caps.sessionCapabilities?.resume
-    const canLoad = !!caps.loadSession
-    this.capabilities.resume = canResume || canLoad
-    const mcpServers =
-      opts.mcp && caps.mcpCapabilities?.http
-        ? [
-            {
-              type: "http",
-              name: opts.mcp.name,
-              url: opts.mcp.url,
-              headers: [{ name: "Authorization", value: `Bearer ${opts.mcp.token}` }],
-            },
-          ]
-        : []
+    this.agent = await this.request("initialize", INITIALIZE)
+    this.can = abilities(this.agent)
     let r: Json
-    if (opts.resume && canResume) {
-      r = await this.request("session/resume", { sessionId: opts.resume, cwd: opts.cwd, mcpServers })
-      this.sessionId = opts.resume
-    } else if (opts.resume && canLoad) {
+    if (o.resume && this.can.resume) {
+      r = await this.request("session/resume", { sessionId: o.resume, cwd: o.cwd, mcpServers: [] })
+      this.sessionId = o.resume
+    } else if (o.resume && this.can.load) {
       this.replaying = true
       try {
-        r = await this.request("session/load", { sessionId: opts.resume, cwd: opts.cwd, mcpServers }, 300_000)
+        r = await this.request("session/load", { sessionId: o.resume, cwd: o.cwd, mcpServers: [] }, 300_000)
       } finally {
         this.replaying = false
       }
-      this.sessionId = opts.resume
+      this.sessionId = o.resume
     } else {
-      if (opts.resume) throw new Error("the agent can neither resume nor load a session")
-      r = await this.request("session/new", { cwd: opts.cwd, mcpServers })
+      if (o.resume) throw new Error("the agent can neither resume nor load a session")
+      r = await this.request("session/new", { cwd: o.cwd, mcpServers: [] })
       this.sessionId = String(r.sessionId)
     }
     this.applySession(r ?? {})
-    if (opts.mode && opts.mode !== this.mode) await this.setMode(opts.mode).catch(() => {})
-    if (opts.model && opts.model !== this.model) await this.setModel(opts.model).catch(() => {})
-    this.out.meta({
-      cliSession: this.sessionId,
-      capabilities: this.capabilities,
+    if (o.mode && o.mode !== this.mode) await this.setMode(o.mode).catch(() => {})
+    if (o.model && o.model !== this.model) await this.setModel(o.model).catch(() => {})
+    if (o.effort) await this.setEffort(o.effort).catch(() => {})
+    this.sink.native({ id: this.sessionId! })
+    this.sink.settings({
       ...(this.model ? { model: this.model } : {}),
       ...(this.mode ? { mode: this.mode } : {}),
     })
     return this.sessionId!
   }
 
-  mode: string | undefined
-  model: string | undefined
-
   private applySession(r: Json) {
-    if (r.modes?.availableModes) {
-      this.capabilities.modes = (r.modes.availableModes as Json[]).map((m) => ({
-        id: String(m.id),
-        label: String(m.name ?? m.id),
-        ...(m.description ? { description: String(m.description) } : {}),
-      }))
-      this.capabilities.modeLive = true
-    }
+    if (r.modes?.availableModes)
+      this.opts.onOffer?.({
+        modes: (r.modes.availableModes as Json[]).map((m) => ({
+          id: String(m.id),
+          label: String(m.name ?? m.id),
+          ...(m.description ? { description: String(m.description) } : {}),
+          efforts: [],
+        })),
+      })
     if (r.modes?.currentModeId) this.mode = String(r.modes.currentModeId)
     if (r.models?.availableModels) {
       // The older, unstable shape.
-      this.capabilities.models = (r.models.availableModels as Json[]).map((m) => ({
-        id: String(m.modelId),
-        label: String(m.name ?? m.modelId),
-        ...(m.description ? { description: String(m.description) } : {}),
-      }))
-      this.capabilities.modelLive = true
+      this.opts.onOffer?.({
+        models: (r.models.availableModels as Json[]).map((m) => ({
+          id: String(m.modelId),
+          label: String(m.name ?? m.modelId),
+          ...(m.description ? { description: String(m.description) } : {}),
+          efforts: [],
+        })),
+      })
       if (r.models.currentModelId) this.model = String(r.models.currentModelId)
     }
     this.applyConfig(r.configOptions)
@@ -185,20 +205,19 @@ export class AcpProtocol {
   private applyConfig(list: Json[] | undefined | null) {
     for (const o of list ?? []) {
       if (o.type && o.type !== "select") continue
-      const options: AgentOption[] = flattenOptions(o.options).map((x) => ({
+      const options: Choice[] = flattenOptions(o.options).map((x) => ({
         id: String(x.value),
         label: String(x.name ?? x.value),
         ...(x.description ? { description: String(x.description) } : {}),
+        efforts: [],
       }))
       if (o.category === "model" || o.id === "model") {
         this.configIds.model = String(o.id)
-        this.capabilities.models = options
-        this.capabilities.modelLive = true
+        this.opts.onOffer?.({ models: options })
         if (o.currentValue) this.model = String(o.currentValue)
       } else if (o.category === "thought_level" || o.id === "effort" || o.id === "thought_level") {
         this.configIds.effort = String(o.id)
-        this.capabilities.effort = options
-        this.capabilities.effortLive = true
+        this.opts.onOffer?.({ efforts: options })
       }
     }
   }
@@ -229,45 +248,41 @@ export class AcpProtocol {
   }
 
   /** The prompt's content blocks: the context as embedded resources where the agent takes them. */
-  prompt(
-    input: DriverInput,
-    files: Array<{ name: string; contentType: string; base64: string }> = [],
-  ): Json[] {
+  content(prompt: PromptPayload): Json[] {
     const out: Json[] = []
-    for (const c of input.context ?? []) {
+    for (const c of prompt.context)
       out.push(
-        this.capabilities.files
+        this.can.files
           ? { type: "resource", resource: { uri: c.uri, text: c.text, mimeType: "text/markdown" } }
           : { type: "text", text: `<context uri="${c.uri}">\n${c.text}\n</context>` },
       )
-    }
-    for (const f of files) {
-      if (f.contentType.startsWith("image/") && this.capabilities.images)
-        out.push({ type: "image", data: f.base64, mimeType: f.contentType })
+    for (const f of prompt.attachments) {
+      if (f.contentType.startsWith("image/") && this.can.images)
+        out.push({ type: "image", data: base64(f.data), mimeType: f.contentType })
       else
         out.push({
           type: "resource",
           resource: {
             uri: `file:///${encodeURIComponent(f.name)}`,
-            text: decodeBase64(f.base64),
+            text: new TextDecoder().decode(f.data),
             mimeType: f.contentType,
           },
         })
     }
-    out.push({ type: "text", text: input.text })
+    out.push({ type: "text", text: prompt.text })
     return out
   }
 
-  /** A turn: answers when the agent's turn ends. */
-  async send(input: DriverInput, files: Array<{ name: string; contentType: string; base64: string }> = []) {
+  /** Starts a turn. `session/prompt` answers when the turn ends, which ends the turn here. */
+  async send(prompt: PromptPayload) {
     this.turn++
     this.current = {}
-    const id = this.sessionId
-    this.request("session/prompt", { sessionId: id, prompt: this.prompt(input, files) }, 0).then(
+    this.running = true
+    this.request("session/prompt", { sessionId: this.sessionId, prompt: this.content(prompt) }, 0).then(
       (r) => this.ended(r),
       (e) => {
-        this.cancelPending()
-        this.out.turnEnd(String((e as Error).message ?? e))
+        this.withdrawAll()
+        this.end({ status: "failed", stop: "error", error: String((e as Error).message ?? e) })
       },
     )
   }
@@ -275,65 +290,73 @@ export class AcpProtocol {
   cancel() {
     this.notify("session/cancel", { sessionId: this.sessionId })
     // The protocol: the client answers every open permission request with `cancelled`.
-    for (const [id, p] of this.pending) {
-      this.write(JSON.stringify({ jsonrpc: "2.0", id: p.raw, result: { outcome: { outcome: "cancelled" } } }))
-      this.out.patch(id, { status: "cancelled" })
+    for (const [id, raw] of this.pending) {
+      this.write(JSON.stringify({ jsonrpc: "2.0", id: raw, result: { outcome: { outcome: "cancelled" } } }))
+      this.sink.withdrawn(id)
     }
     this.pending.clear()
   }
 
-  private cancelPending() {
-    for (const id of this.pending.keys()) this.out.patch(id, { status: "cancelled" })
+  private withdrawAll() {
+    for (const id of this.pending.keys()) this.sink.withdrawn(id)
     this.pending.clear()
   }
 
+  private end(end: TurnEnd) {
+    this.running = false
+    if (this.opts.onTurnEnd) this.opts.onTurnEnd(end)
+    else this.sink.turnEnded(end)
+  }
+
   private ended(r: Json) {
+    let turn: Usage | undefined
     if (r.usage) {
-      this.usage = {
+      turn = {
         inputTokens: Number(r.usage.inputTokens ?? 0),
         outputTokens: Number(r.usage.outputTokens ?? 0),
         cacheReadTokens: Number(r.usage.cachedReadTokens ?? 0),
         cacheWriteTokens: Number(r.usage.cachedWriteTokens ?? 0),
-        ...(this.usage.contextTokens != null ? { contextTokens: this.usage.contextTokens } : {}),
-        ...(this.usage.contextWindow != null ? { contextWindow: this.usage.contextWindow } : {}),
-        ...(this.usage.costUsd != null ? { costUsd: this.usage.costUsd } : {}),
       }
-      this.out.meta({ usage: this.usage })
+      this.usage = {
+        ...this.usage,
+        inputTokens: this.usage.inputTokens + turn.inputTokens,
+        outputTokens: this.usage.outputTokens + turn.outputTokens,
+        cacheReadTokens: this.usage.cacheReadTokens + turn.cacheReadTokens,
+        cacheWriteTokens: this.usage.cacheWriteTokens + turn.cacheWriteTokens,
+      }
+      this.sink.usage(this.usage)
     }
-    this.cancelPending()
-    for (const kind of ["assistant", "reasoning"] as const) {
-      const cur = this.current[kind]
-      if (cur) this.out.patch(cur, { streaming: false })
-    }
+    this.withdrawAll()
+    this.finishText()
     const stop = String(r.stopReason ?? "end_turn")
-    this.out.turnEnd(
-      stop === "refusal"
-        ? "The agent refused to go on."
-        : stop === "max_tokens"
-          ? "The agent reached its token limit."
-          : stop === "max_turn_requests"
-            ? "The agent reached its limit of requests for one turn."
-            : undefined,
+    const usage = turn ? { usage: turn } : {}
+    const failed: Record<string, string> = {
+      refusal: "The agent refused to go on.",
+      max_tokens: "The agent reached its token limit.",
+      max_turn_requests: "The agent reached its limit of requests for one turn.",
+    }
+    this.end(
+      stop === "cancelled"
+        ? { status: "interrupted", stop: "cancelled", ...usage }
+        : failed[stop]
+          ? { status: "failed", stop, error: failed[stop]!, ...usage }
+          : { status: "completed", stop: "end", ...usage },
     )
   }
 
-  answer(itemId: string, answer: Answer): boolean {
-    const p = this.pending.get(itemId)
-    if (!p) return false
-    this.pending.delete(itemId)
-    const want =
-      answer.action === "allowSession"
-        ? ["allow_always", "allow_once"]
-        : answer.action === "allow"
-          ? ["allow_once", "allow_always"]
-          : ["reject_once", "reject_always"]
-    const option = want.map((k) => p.options.find((o) => o.kind === k)).find(Boolean)
+  /** Answers a permission with the option the choice names. False when no such request is open. */
+  answer(requestId: string, answer: Answer): boolean {
+    const raw = this.pending.get(requestId)
+    if (raw === undefined) return false
+    this.pending.delete(requestId)
     this.write(
       JSON.stringify({
         jsonrpc: "2.0",
-        id: p.raw,
+        id: raw,
         result: {
-          outcome: option ? { outcome: "selected", optionId: option.optionId } : { outcome: "cancelled" },
+          outcome: answer.choice
+            ? { outcome: "selected", optionId: answer.choice }
+            : { outcome: "cancelled" },
         },
       }),
     )
@@ -377,25 +400,42 @@ export class AcpProtocol {
       return
     }
     const call = p.toolCall ?? {}
-    const id = `acp-perm-${raw}`
-    const options = ((p.options ?? []) as Json[]).map((o) => ({
-      optionId: String(o.optionId),
-      kind: String(o.kind ?? ""),
-      name: String(o.name ?? ""),
+    const id = `acp-${this.run}-perm-${raw}`
+    this.pending.set(id, raw)
+    const input: Json = call.rawInput ?? {}
+    const choices: AnswerChoice[] = ((p.options ?? []) as Json[]).map((o) => ({
+      id: String(o.optionId),
+      label: String(o.name ?? o.optionId),
+      intent: String(o.kind).startsWith("allow")
+        ? "allow"
+        : String(o.kind).startsWith("reject")
+          ? "deny"
+          : "other",
+      scope: String(o.kind).endsWith("always") ? "always" : "once",
     }))
-    this.pending.set(id, { raw, options })
-    const input = call.rawInput ?? {}
-    this.out.item({
+    const paths = ((call.locations ?? []) as Json[]).map((l) => String(l.path)).filter(Boolean)
+    const kind = String(call.kind ?? "")
+    if (call.toolCallId && this.tools.has(String(call.toolCallId)))
+      this.sink.patch(String(call.toolCallId), { status: "pending" })
+    this.sink.request(
       id,
-      kind: "approval",
-      tool: String(call.kind ?? call.name ?? "tool"),
-      summary: String(call.title ?? "The agent asks to go ahead"),
-      items: affected(input, call.locations),
-      input,
-      status: "pending",
-      toolUseId: call.toolCallId,
-      canAllowSession: options.some((o) => o.kind === "allow_always"),
-    })
+      {
+        variant: "approval",
+        value: {
+          title: String(call.title ?? "The agent asks to go ahead"),
+          subject:
+            kind === "execute"
+              ? { kind: "command", command: String(input.command ?? call.title ?? ""), paths }
+              : kind === "edit" || kind === "delete" || kind === "move"
+                ? { kind: "files", paths }
+                : kind === "fetch"
+                  ? { kind: "network", paths, ...(input.url ? { host: hostOf(String(input.url)) } : {}) }
+                  : { kind: "tool", tool: kind || "tool", paths },
+          choices,
+        },
+      },
+      call.toolCallId ? { item: String(call.toolCallId) } : {},
+    )
   }
 
   private update(u: Json) {
@@ -406,58 +446,65 @@ export class AcpProtocol {
       case "agent_thought_chunk":
         return this.text("reasoning", u)
       case "tool_call": {
-        this.current = {}
+        // Text before a tool call is complete.
+        this.finishText()
         const id = String(u.toolCallId)
-        this.out.item({
-          id,
-          kind: "tool",
-          name: String(u.name ?? u.kind ?? "tool"),
-          title: String(u.title ?? ""),
-          input: u.rawInput ?? {},
-          status: status(u.status),
-          source: "harness",
-          ...outputOf(u),
-        })
+        const body = toolBody(u)
+        this.tools.set(id, body.variant)
+        this.sink.item(id, body)
         return
       }
       case "tool_call_update": {
-        const patch: Json = { ...outputOf(u) }
-        if (u.status) patch.status = status(u.status)
-        if (u.title) patch.title = String(u.title)
-        if (u.rawInput) patch.input = u.rawInput
-        this.out.patch(String(u.toolCallId), patch)
+        const id = String(u.toolCallId)
+        const kind = this.tools.get(id)
+        if (!kind) return
+        const fields: Json = {}
+        if (u.status) fields.status = statusOf(u.status)
+        const output = outputOf(u)
+        if (output !== undefined && (kind === "command" || kind === "tool")) fields.output = output
+        if (kind === "fileChange") {
+          const changes = diffsOf(u)
+          if (changes.length) fields.changes = changes
+        }
+        if (Object.keys(fields).length) this.sink.patch(id, fields)
         return
       }
       case "plan":
-        return this.out.item({
-          id: `acp-plan-${this.turn}`,
-          kind: "plan",
-          text: ((u.entries ?? []) as Json[])
-            .map((e) => `- [${e.status === "completed" ? "x" : " "}] ${String(e.content ?? "")}`)
-            .join("\n"),
-          todos: (u.entries ?? []).map((e: Json) => ({ content: e.content, status: e.status })),
+        return this.sink.item(`acp-${this.run}-plan-${this.turn}`, {
+          variant: "plan",
+          value: {
+            steps: ((u.entries ?? []) as Json[]).map((e) => ({
+              text: String(e.content ?? ""),
+              status:
+                e.status === "completed"
+                  ? "completed"
+                  : e.status === "in_progress"
+                    ? "inProgress"
+                    : "pending",
+            })),
+            status: "draft",
+          },
         })
       case "available_commands_update":
-        this.capabilities.commands = ((u.availableCommands ?? []) as Json[]).map(
-          (c): HarnessCommand => ({
+        this.opts.onOffer?.({
+          commands: ((u.availableCommands ?? []) as Json[]).map((c) => ({
             name: String(c.name),
             ...(c.description ? { description: String(c.description) } : {}),
             ...(c.input?.hint ? { argumentHint: String(c.input.hint) } : {}),
-          }),
-        )
-        return this.out.meta({ capabilities: this.capabilities })
+            kind: "command",
+          })),
+        })
+        return
       case "current_mode_update":
         if (u.currentModeId) {
           this.mode = String(u.currentModeId)
-          this.out.meta({ mode: this.mode })
+          this.sink.settings({ mode: this.mode })
         }
         return
       case "config_option_update":
         this.applyConfig(u.configOptions)
-        return this.out.meta({
-          capabilities: this.capabilities,
-          ...(this.model ? { model: this.model } : {}),
-        })
+        if (this.model) this.sink.settings({ model: this.model })
+        return
       case "usage_update":
         this.usage = {
           ...this.usage,
@@ -465,19 +512,24 @@ export class AcpProtocol {
           contextWindow: Number(u.size ?? 0),
           ...(u.cost?.amount != null && u.cost.currency === "USD" ? { costUsd: Number(u.cost.amount) } : {}),
         }
-        return this.out.meta({ usage: this.usage })
-      case "compaction_update":
-      case "compaction_summary_chunk":
+        this.sink.usage(this.usage)
         return
       case "notice":
         if (u.message || u.text)
-          this.out.item({
-            id: `acp-notice-${++this.chunk}`,
-            kind: "notice",
-            text: String(u.message ?? u.text),
+          this.sink.item(`acp-${this.run}-notice-${++this.chunk}`, {
+            variant: "notice",
+            value: { level: "info", text: String(u.message ?? u.text) },
           })
         return
     }
+  }
+
+  private finishText() {
+    for (const kind of ["assistant", "reasoning"] as const) {
+      const cur = this.current[kind]
+      if (cur) this.sink.patch(cur, {}, { streaming: false })
+    }
+    this.current = {}
   }
 
   private text(kind: "assistant" | "reasoning", u: Json) {
@@ -485,17 +537,99 @@ export class AcpProtocol {
     if (c.type !== "text" || !c.text) return
     const id = u.messageId
       ? `${u.messageId}:${kind === "assistant" ? "t" : "r"}`
-      : (this.current[kind] ?? `acp-${kind}-${this.turn}-${++this.chunk}`)
+      : (this.current[kind] ?? `acp-${this.run}-${kind}-${this.turn}-${++this.chunk}`)
     if (this.current[kind] === id) {
-      this.out.delta(id, String(c.text))
+      this.sink.delta(id, "text", String(c.text))
       return
     }
-    // Another kind or another message: the one before is done.
+    // Another message: the one before is done.
     const prev = this.current[kind]
-    if (prev) this.out.patch(prev, { streaming: false })
+    if (prev) this.sink.patch(prev, {}, { streaming: false })
     this.current[kind] = id
-    this.out.item({ id, kind, text: String(c.text), streaming: true })
+    this.sink.item(
+      id,
+      kind === "assistant"
+        ? { variant: "assistant", value: { text: String(c.text) } }
+        : { variant: "reasoning", value: { text: String(c.text), summary: false } },
+      { streaming: true },
+    )
   }
+}
+
+/** The item an ACP tool call shows as, by its kind. */
+function toolBody(u: Json): ItemBody {
+  const status = statusOf(u.status)
+  const input: Json = u.rawInput ?? {}
+  const output = outputOf(u)
+  switch (u.kind) {
+    case "execute":
+      return {
+        variant: "command",
+        value: {
+          command: String(input.command ?? stripTicks(String(u.title ?? ""))),
+          ...(output !== undefined ? { output } : {}),
+          status,
+        },
+      }
+    case "edit":
+    case "delete":
+    case "move": {
+      const changes = diffsOf(u)
+      const paths = ((u.locations ?? []) as Json[]).map((l) => String(l.path))
+      return {
+        variant: "fileChange",
+        value: {
+          changes: changes.length
+            ? changes
+            : paths.map((path) => ({
+                path,
+                op: u.kind === "delete" ? "delete" : u.kind === "move" ? "rename" : "modify",
+              })),
+          status,
+        },
+      }
+    }
+    case "fetch":
+      return {
+        variant: "web",
+        value: input.url
+          ? { url: String(input.url), status }
+          : { query: String(input.query ?? u.title ?? ""), status },
+      }
+  }
+  return {
+    variant: "tool",
+    value: {
+      name: String(u.kind ?? "tool"),
+      title: String(u.title ?? ""),
+      input: JSON.stringify(input),
+      ...(output !== undefined ? { output } : {}),
+      status,
+    },
+  }
+}
+
+function diffsOf(u: Json): FileEdit[] {
+  return ((u.content ?? []) as Json[])
+    .filter((c) => c.type === "diff" && c.path)
+    .map((c) => ({
+      path: String(c.path),
+      op: c.oldText == null ? "add" : "modify",
+      diff: diff(String(c.path), c.oldText == null ? "" : String(c.oldText), String(c.newText ?? "")),
+    }))
+}
+
+function diff(path: string, before: string, after: string): string {
+  const a = before ? before.split("\n") : []
+  const b = after ? after.split("\n") : []
+  return [
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    `@@ -1,${a.length} +1,${b.length} @@`,
+    ...a.map((l) => `-${l}`),
+    ...b.map((l) => `+${l}`),
+    "",
+  ].join("\n")
 }
 
 function flattenOptions(options: unknown): Json[] {
@@ -507,17 +641,23 @@ function flattenOptions(options: unknown): Json[] {
   return out
 }
 
-function status(s: unknown): "running" | "ok" | "error" {
-  return s === "completed" ? "ok" : s === "failed" ? "error" : "running"
+function statusOf(s: unknown): StepStatus {
+  switch (s) {
+    case "pending":
+      return "pending"
+    case "completed":
+      return "completed"
+    case "failed":
+      return "failed"
+    default:
+      return "running"
+  }
 }
 
-function outputOf(u: Json): Json {
+function outputOf(u: Json): string | undefined {
   const parts: string[] = []
-  for (const c of (u.content ?? []) as Json[]) {
+  for (const c of (u.content ?? []) as Json[])
     if (c.type === "content" && c.content?.type === "text") parts.push(String(c.content.text ?? ""))
-    else if (c.type === "diff")
-      parts.push(`${c.path}\n${c.oldText == null ? "+ " : ""}${String(c.newText ?? "")}`)
-  }
   if (!parts.length && typeof u.rawOutput === "string") parts.push(u.rawOutput)
   if (
     !parts.length &&
@@ -526,22 +666,23 @@ function outputOf(u: Json): Json {
     typeof u.rawOutput.output === "string"
   )
     parts.push(u.rawOutput.output)
-  if (!parts.length) return {}
+  if (!parts.length) return undefined
   const text = parts.join("\n")
-  return { output: text.length > OUTPUT_MAX ? `${text.slice(0, OUTPUT_MAX)}\n…` : text }
+  return text.length > OUTPUT_MAX ? text.slice(0, OUTPUT_MAX) : text
 }
 
-function affected(input: Json, locations?: Json[]): string[] {
-  const out: string[] = []
-  if (input.command) out.push(String(input.command))
-  for (const k of ["file_path", "path", "filePath", "url"]) if (input[k]) out.push(String(input[k]))
-  for (const l of locations ?? []) if (l?.path && !out.includes(String(l.path))) out.push(String(l.path))
-  return out
+const stripTicks = (s: string) => s.replace(/^`(.*)`$/s, "$1")
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
 }
 
-function decodeBase64(b64: string): string {
-  const bin = atob(b64)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return new TextDecoder().decode(bytes)
+function base64(data: Uint8Array): string {
+  let bin = ""
+  for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000))
+  return btoa(bin)
 }

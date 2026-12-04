@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The ACP translator reports to a `Sink`; permission choices are the agent's own options. The older `Reporter` and `./types` are gone.
+- The fake ACP agent has `[[edit]]`, `[[hold]]` and `[[settings]]`.
+
 - The Pi translator reports to a `Sink`, with stable item ids, and `./pi-transcript` reads Pi's session files.
 - `./opencode` translates opencode's v2 server events and message history onto a `Sink`, and `fake/fake-opencode.mjs` stands in for `opencode serve`.
 - The fake Pi keeps session files where Pi does, answers a steer in the same run, and has `[[hold]]`, `[[edit]]`, `[[input]]` and `[[settings]]`.

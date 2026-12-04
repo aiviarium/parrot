@@ -16,7 +16,6 @@
     "./codex-transcript": "./src/codex-transcript.ts",
     "./acp": "./src/acp.ts",
     "./pi": "./src/pi.ts",
-    "./types": "./src/types.ts",
     "./sink": "./src/sink.ts",
     "./pi-transcript": "./src/pi-transcript.ts",
     "./opencode": "./src/opencode.ts"

@@ -174,6 +174,9 @@ export function watch(runtime: Runtime, session: string, after?: number) {
   return Object.assign(m, { abort: () => ac.abort() })
 }
 
-/** At least n turns have ended, and the session waits for a prompt. */
+/**
+ * At least n turns have ended, and the session waits for a prompt. The watch must have synced too: a session
+ * that was idle before the watch began sends its turns before its items.
+ */
 export const idleAfter = (n: number) => (m: Model) =>
-  m.turnList().filter((t) => t.status !== "running").length >= n && m.session?.state === "idle"
+  m.synced && m.turnList().filter((t) => t.status !== "running").length >= n && m.session?.state === "idle"

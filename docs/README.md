@@ -16,6 +16,7 @@ It is for people building a client over coding agents, running the service on th
 | [Codex](codex.md) | The `codex` provider |
 | [Pi](pi.md) | The `pi` provider |
 | [opencode](opencode.md) | The `opencode` provider |
+| [ACP agents](acp.md) | Any agent that speaks the Agent Client Protocol |
 | [On Rookery hosts](rookery.md) | Where the service runs, and how it reaches the hub |
 | [From the prototype](from-the-prototype.md) | Where Parrot came from, and what changed on the way |
 | [The interface](reference/interface.md) | Every method and type of `parrot.agents@1` |
