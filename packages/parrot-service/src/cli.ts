@@ -7,6 +7,7 @@ import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import { cbor } from "@aiviarium/sparrow"
 import type { Provider } from "./provider"
 import { builtinProviders } from "./providers"
+import { AcpProvider, acpAgent } from "./providers/acp"
 import { FakeProvider } from "./providers/fake"
 import { Runtime } from "./runtime"
 import { serveHub, serveStdio, VERSION } from "./serve"
@@ -28,7 +29,9 @@ Options of serve:
   --state-dir DIR          where sessions are kept (default: $XDG_STATE_HOME/parrot)
   --memory                 keep sessions in memory only
   --provider ID            run this provider; repeat it for several (default: every built-in one: claude, codex, pi,
-                           opencode)
+                           opencode, and every --acp agent)
+  --acp ID=COMMAND         add an ACP agent as the provider ID, such as gemini="gemini --experimental-acp"; the
+                           command is split at spaces; repeat it for several
   --fake                   add the fake provider, a scripted agent for trying a client
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
 `
@@ -82,6 +85,7 @@ async function serve(args: string[]) {
       "state-dir": { type: "string" },
       memory: { type: "boolean" },
       provider: { type: "string", multiple: true },
+      acp: { type: "string", multiple: true },
       fake: { type: "boolean" },
       "fake-transcripts": { type: "string" },
     },
@@ -89,7 +93,13 @@ async function serve(args: string[]) {
   if (!!values.hub === !!values.stdio) fail(`serve needs one of --hub and --stdio\n${USAGE}`)
   if (values.hub && !values.node) fail("--hub needs --node, the node's id on the hub")
 
-  const builtin = builtinProviders()
+  let acp: Provider[]
+  try {
+    acp = (values.acp ?? []).map((spec) => new AcpProvider(acpAgent(spec)))
+  } catch (e) {
+    fail((e as Error).message)
+  }
+  const builtin = [...builtinProviders(), ...acp]
   const fake = new FakeProvider({
     ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
   })
@@ -97,9 +107,7 @@ async function serve(args: string[]) {
   for (const id of values.provider ?? builtin.map((p) => p.id)) {
     const p = id === "fake" ? fake : builtin.find((b) => b.id === id)
     if (!p)
-      fail(
-        `there is no provider ${id}; the built-in ones are ${builtin.map((b) => b.id).join(", ")}, and fake`,
-      )
+      fail(`there is no provider ${id}; the ones there are: ${builtin.map((b) => b.id).join(", ")}, and fake`)
     providers.push(p)
   }
   if ((values.fake || values["fake-transcripts"]) && !providers.includes(fake)) providers.push(fake)

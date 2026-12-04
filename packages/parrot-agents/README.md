@@ -2,8 +2,8 @@
 
 `@aiviarium/parrot-agents` has translators between the wire protocols of agent CLIs and the `parrot.agents`
 model. Each translator reads the CLI's messages and turns them into items, requests and the ends of turns.
-The Claude Code, Codex, Pi and opencode translators report them to a `Sink` (`./sink`), the object the
-Parrot service gives each run of a CLI; the ACP translator reports to the older `Reporter`. A translator does not start processes or own any
+Every translator reports them to a `Sink` (`./sink`), the object the Parrot service gives each run of a
+CLI. A translator does not start processes or own any
 I/O, so you can feed it recorded lines in a test.
 
 The package depends only on the types of `@aiviarium/parrot-api`. The modules are TypeScript sources, and
@@ -22,7 +22,6 @@ there is no build step.
 | `./codex-transcript` | Codex | rollout file, JSONL | CLI 0.167.1 |
 | `./pi-transcript` | Pi | session file, JSONL | Pi 1.8.0 |
 | `./sink` | | `Sink`, `TurnEnd`, `PromptPayload`: what translators report to and send | |
-| `./types` | | Shared types of the older translators (`Capabilities`, `Usage`, `Answer`, ...) | |
 
 Each module header describes the messages it sends and reads.
 

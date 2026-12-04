@@ -4,7 +4,8 @@
 // does what the message says. Plain Node (18+, no dependencies).
 //
 //   [[text:Hello]]  [[slow:40]]  [[think:...]]  [[tool:notes_search {"query":"x"}]] (a tool of the MCP server the session was given)
-//   [[bash:touch a.txt]] (asks with session/request_permission)  [[plan:One|Two]]  [[sleep:2000]]
+//   [[bash:touch a.txt]] (asks with session/request_permission)  [[edit:a.txt|old|new]] (an edit with its diff)
+//   [[plan:One|Two]]  [[hold]] (waits until cancelled)  [[settings]] (says the mode and model)  [[sleep:2000]]
 //   [[recall]]  [[crash]]  [[refuse]]
 import { execSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -84,7 +85,7 @@ async function prompt(id, params) {
   const text = (params.prompt ?? [])
     .map((b) => (b.type === "text" ? b.text : b.type === "resource" ? `[${b.resource?.uri}]` : `[${b.type}]`))
     .join("\n")
-  turn = { cancelled: false }
+  turn = { cancelled: false, wake: null }
   session.said.push(text)
   save()
   let delay = 0
@@ -186,6 +187,28 @@ async function prompt(id, params) {
         }
         break
       }
+      case "edit": {
+        const [path, oldText, newText] = a.split("|")
+        const toolCallId = `toolu_${randomUUID().slice(0, 8)}`
+        const full = join(session.cwd, path)
+        update({
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: `Edit ${path}`,
+          kind: "edit",
+          status: "in_progress",
+          locations: [{ path: full }],
+          content: [{ type: "diff", path: full, oldText, newText }],
+        })
+        update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" })
+        break
+      }
+      case "hold":
+        while (!turn.cancelled) await new Promise((r) => (turn.wake = r))
+        break
+      case "settings":
+        await stream(`Settings: mode=${session.mode} model=${session.model}`, delay)
+        break
       case "plan":
         update({
           sessionUpdate: "plan",
@@ -316,7 +339,10 @@ process.stdin.on("data", (d) => {
       if (turn) out({ id: m.id, error: { code: -32600, message: "a prompt is running" } })
       else prompt(m.id, m.params ?? {})
     } else if (m.method === "session/cancel") {
-      if (turn) turn.cancelled = true
+      if (turn) {
+        turn.cancelled = true
+        turn.wake?.()
+      }
     } else if (m.method && m.id != null) {
       const f = methods[m.method]
       if (!f) out({ id: m.id, error: { code: -32601, message: `Method not found: ${m.method}` } })

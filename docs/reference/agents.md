@@ -16,44 +16,17 @@ The package's only dependency is the types of `@aiviarium/parrot-api`. The modul
 | `@aiviarium/parrot-agents/claude-transcript` | Claude Code | Session transcript, JSONL | CLI 2.1.336 |
 | `@aiviarium/parrot-agents/codex-transcript` | Codex | Rollout file under `sessions/` | CLI 0.167.1 |
 | `@aiviarium/parrot-agents/pi-transcript` | Pi | Session file under `sessions/` | Pi 1.8.0 |
-| `@aiviarium/parrot-agents/sink` | | `Sink`, what translators report to | |
-| `@aiviarium/parrot-agents/types` | | Shared types of the older translators | |
+| `@aiviarium/parrot-agents/sink` | | `Sink`, what translators report to, and `PromptPayload` | |
 
 Each module's header describes the messages it sends and reads.
 
 ## The sink
 
-The Claude Code, Codex, Pi and opencode translators and their transcript readers report to a `Sink`, the same object the service gives each run of a CLI. Its methods take `parrot.agents` values: `item(id, body)` with an `ItemBody`, `request(id, body)` with a `RequestBody`, and `turnEnded(end)` with the turn's status, stop reason and usage. [Providers](../providers.md#the-contract) lists them all. Item and request ids are the CLI's own, such as a tool call's id, so the live protocol and the transcript give an item the same id.
+Every translator and transcript reader reports to a `Sink`, the same object the service gives each run of a CLI. Its methods take `parrot.agents` values: `item(id, body)` with an `ItemBody`, `request(id, body)` with a `RequestBody`, and `turnEnded(end)` with the turn's status, stop reason and usage. [Providers](../providers.md#the-contract) lists them all. Item and request ids are the CLI's own, such as a tool call's id, so the live protocol and the transcript give an item the same id.
 
-## The reporter
+## What the translators share
 
-The ACP translator reports to the older `Reporter`, with six methods:
-
-| Method | Reports |
-| --- | --- |
-| `item(item)` | A new item, such as text, a tool call or a plan |
-| `delta(id, text, field?)` | More text for an item's field, `text` by default |
-| `patch(id, patch)` | A change to an item |
-| `state(state, detail?)` | `idle`, `working`, `awaitingApproval` or `awaitingInput` |
-| `meta(meta)` | The CLI session id, model, mode, capabilities and usage |
-| `turnEnd(error?)` | The end of a turn, with an error when it failed |
-
-The models, modes, efforts, commands and skills of the agent travel in `meta` as `Capabilities`. A provider of the service turns all of this into `parrot.agents` items, turns and requests ([Providers](../providers.md)). The translator's ids are local to the module; the provider keeps them stable across runs of a session.
-
-## Types
-
-`@aiviarium/parrot-agents/types` holds the shapes the modules share:
-
-| Type | Is |
-| --- | --- |
-| `Capabilities` | Models, efforts and modes, what can change live, steer, images, files, commands, skills, resume, usage, interrupt |
-| `AgentOption` | A choice for a model, mode or effort, with its label and description |
-| `HarnessCommand` | A slash command or skill, with its argument hint |
-| `Usage` | Token counts, optional cost, context tokens and context window |
-| `Answer` | An approval action or question answers, with an optional message |
-| `Attachment` | A blob id, name, content type and size |
-| `ContextText` | Text from an `@` mention, with its URI and title |
-| `DriverInput` | A prompt's text, context and attachments |
+Every translator takes a `Sink` and a function that writes a line to the CLI. Each has an `onTurnEnd` option, for a provider that needs to see the end of a turn before the sink does, and an `onOffer` option, called with the models, efforts, modes and commands the CLI reports. Prompts are `PromptPayload`s: the text, the context and the files with their bytes.
 
 ## Transcript readers
 
