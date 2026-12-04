@@ -205,14 +205,15 @@ describe("signing in to Claude Code", () => {
     expect(existsSync(state)).toBe(false)
   })
 
-  test("a code the CLI refuses fails the sign-in with what the CLI said, and the code is not in the message", async () => {
+  test("a code the CLI refuses fails the sign-in with what the CLI said, with the code redacted", async () => {
     const { runtime, state } = claude()
     const flow = new Flow(runtime.signIn({ provider: "claude" }, new AbortController().signal))
     const step = await flow.step()
     await runtime.answerSignIn({ provider: "claude", step: step.id, code: "wrong-secret-code" })
     const e = (await flow.next().catch((x: ParrotError) => x)) as ParrotError
     expect(e.code).toBe("failed_precondition")
-    expect(e.message).toContain("Login failed: invalid code")
+    // The fake CLI echoes the code it refused, as a real one may; the message does not.
+    expect(e.message).toContain("Login failed: invalid code [code]")
     expect(e.message).not.toContain("wrong-secret-code")
     expect(existsSync(state)).toBe(false)
   })

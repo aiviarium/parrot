@@ -181,13 +181,14 @@ export class Runtime {
 
   /** Gives the open step of a sign-in the code a person pasted. */
   async answerSignIn(input: SignInAnswer): Promise<void> {
-    const resolve = this.signingIn.get(this.provider(input.provider).id)?.pending.get(input.step)
+    const id = this.provider(input.provider).id
+    const resolve = this.signingIn.get(id)?.pending.get(input.step)
     if (!resolve)
       throw new ParrotError(
         "failed_precondition",
         `${input.provider} has no sign-in step ${input.step} waiting for a code`,
       )
-    this.signingIn.get(input.provider)!.pending.delete(input.step)
+    this.signingIn.get(id)!.pending.delete(input.step)
     resolve(input.code.trim())
   }
 

@@ -40,6 +40,16 @@ describe("the interface document", () => {
     }
   })
 
+  test("lets only people with manage sign a provider in or out, and everyone use the rest", () => {
+    const level = (service: string, method: string) =>
+      iface.services.find((x) => x.name === service)!.methods.find((x) => x.name === method)!.annotations[
+        "sparrow.level"
+      ]
+    for (const m of ["signIn", "answerSignIn", "signOut"]) expect(level("Providers", m)).toBe("manage")
+    expect(level("Providers", "list")).toBe("use")
+    expect(level("Sessions", "start")).toBe("use")
+  })
+
   test("names every method the method table lists, with its shape", () => {
     for (const [name, m] of Object.entries(agentsInterface.methods)) {
       const [service, method] = name.split(".")

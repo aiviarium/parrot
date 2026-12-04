@@ -83,6 +83,7 @@ export function runLogin(o: LoginOptions): Promise<void> {
     } catch (e) {
       return reject(e)
     }
+    const answered = new Set<string>()
     let output = ""
     let shown = ""
     let quiet: ReturnType<typeof setTimeout> | undefined
@@ -115,6 +116,7 @@ export function runLogin(o: LoginOptions): Promise<void> {
         o.flow
           .ask(step)
           .then((code) => {
+            if (code) answered.add(code)
             if (!over) child.stdin?.write(`${code}\n`)
           })
           .catch(() => {})
@@ -146,7 +148,10 @@ export function runLogin(o: LoginOptions): Promise<void> {
     events.once("error", (e: Error) => finish(e))
     events.once("exit", (code: number | null, signal: string | null) => {
       if (code === 0) return finish()
-      const said = plain(output).trim().split("\n").slice(-3).join(" ").slice(0, 300)
+      // A CLI may echo a refused code back, and a code is as good as a key: it is not told.
+      let said = plain(output).trim().split("\n").slice(-3).join(" ")
+      for (const c of answered) said = said.split(c).join("[code]")
+      said = said.slice(0, 300)
       finish(
         new Error(`${bin} ended ${signal ? `on ${signal}` : `with code ${code}`}${said ? `: ${said}` : ""}`),
       )

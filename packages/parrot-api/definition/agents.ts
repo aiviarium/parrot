@@ -826,21 +826,24 @@ export function agents(): Builder {
       "signIn",
       signInInput,
       stream(signInEvent),
-      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service.",
+      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
+      { level: "manage" },
     )
     .method(
       2,
       "answerSignIn",
       signInAnswer,
       T.unit,
-      "Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open.",
+      "Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open. Needs manage.",
+      { level: "manage" },
     )
     .method(
       3,
       "signOut",
       T.string,
       provider,
-      "Signs the CLI out, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service.",
+      "Signs the CLI out, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
+      { level: "manage" },
     )
 
   b.service(1, "Sessions", "Sessions, their prompts and their history.")

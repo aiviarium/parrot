@@ -30,7 +30,7 @@ else if (args[0] === "auth" && args[1] === "logout") {
     rl.once("close", () => resolve(undefined))
   })
   if (line?.trim() !== "fake-code") {
-    process.stderr.write("\nLogin failed: invalid code\n")
+    process.stderr.write(`\nLogin failed: invalid code ${line?.trim()}\n`)
     process.exit(1)
   }
   if (state) writeFileSync(state, "signed in\n")

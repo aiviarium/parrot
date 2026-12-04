@@ -55,11 +55,11 @@ A machine that has the CLI but isn't signed in has a provider with the status `s
 
 | Method | Does |
 | --- | --- |
-| `Providers.signIn` | Runs the CLI's own sign-in as the account the service runs as, and streams each step: the text to show, a URL to open, a code to enter there, and whether the person has to paste a code back (`expectsCode`). It ends with `finished`, the provider with its new status. A failed sign-in ends with `failed_precondition` and the last lines the CLI said. Ending the call cancels it and kills the CLI's sign-in; calling it again for the same provider replaces a running one |
-| `Providers.answerSignIn` | Gives a step that expects a code what the person pasted |
-| `Providers.signOut` | Runs the CLI's sign-out and returns the provider with its new status |
+| `Providers.signIn` | Needs manage. Runs the CLI's own sign-in as the account the service runs as, and streams each step: the text to show, a URL to open, a code to enter there, and whether the person has to paste a code back (`expectsCode`). It ends with `finished`, the provider with its new status. A failed sign-in ends with `failed_precondition` and the last lines the CLI said. Ending the call cancels it and kills the CLI's sign-in; calling it again for the same provider replaces a running one |
+| `Providers.answerSignIn` | Needs manage. Gives a step that expects a code what the person pasted |
+| `Providers.signOut` | Needs manage. Runs the CLI's sign-out and returns the provider with its new status |
 
-A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input and nowhere else: never to a command line, a log or an error message. The status is read again after every sign-in and sign-out.
+All three change which account the machine's CLI uses, for everyone on the host, so they need `manage` on it; `Providers.list` needs only `use`. A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input and nowhere else: never to a command line or a log. A failed sign-in's message has any code answered during it replaced with `[code]`, since a CLI may echo a refused code. The status is read again after every sign-in and sign-out.
 
 | Provider | Signs in with | Steps |
 | --- | --- | --- |
