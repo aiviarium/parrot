@@ -1,11 +1,15 @@
 {
   "name": "@aiviarium/parrot",
   "private": true,
-  "workspaces": ["packages/*"],
+  "type": "module",
+  "workspaces": ["packages/*", "deps/sparrow/packages/sparrow"],
   "scripts": {
     "check": "biome check packages",
-    "typecheck": "bun run --filter '*' typecheck",
-    "test": "bun run --filter '*' test"
+    "typecheck": "bun run --filter '@aiviarium/parrot-*' typecheck",
+    "test": "bun run --filter '@aiviarium/parrot-*' test",
+    "generate": "bun run --cwd packages/parrot-api generate",
+    "generate:check": "bun run --cwd packages/parrot-api generate --check",
+    "postinstall": "bun run --cwd deps/sparrow/packages/sparrow build"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7"
