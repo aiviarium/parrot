@@ -8,6 +8,7 @@
 // The terminal carries the label `parrot.session=<session id>`, so a client that shows terminals finds the
 // agent's. The conversation itself stays in the terminal: this provider reports the turns, the requests and
 // the end of the program, not what the agent wrote.
+import { basename } from "node:path"
 import type { Answer } from "@aiviarium/parrot-api"
 import type { HostCalls } from "../hostlink"
 import type {
@@ -101,11 +102,13 @@ export class TerminalProvider implements Provider {
           detail: status.problem ?? "the host's terminals are not available",
         }
       const profiles = await this.host.call("Terminals.profiles", null)
-      if (!profiles.some((p) => p.command === this.agent.command[0] && !p.error))
+      // A profile names the program's process, which is its file name, whichever way the command gives its path.
+      const program = basename(this.agent.command[0]!)
+      if (!profiles.some((p) => p.command === program && !p.error))
         return {
           ...info,
           status: "missing",
-          detail: `the host has no terminal profile for ${this.agent.command[0]}`,
+          detail: `the host has no terminal profile for ${program}`,
         }
       return info
     } catch (e) {
@@ -119,6 +122,9 @@ export class TerminalProvider implements Provider {
     return b
   }
 }
+
+/** How long a profile's action may take: its own limit, with a little over. */
+const ACT_MS = 20_000
 
 /** What the host says about the terminal's agent now. */
 interface View {
@@ -202,8 +208,14 @@ export class TerminalBinding implements Binding {
     if (this.view.exited) throw new Error(`the agent ended${this.exitText()}`)
     this.interrupted = false
     this.turnOpen = true
+    // A prompt can end the program, such as /exit: the action then never sees the screen it expects, so the
+    // program's end is what the prompt did.
+    const gone = this.until((v) => v.exited, ACT_MS, "the agent to end")
+    gone.catch(() => {})
+    const acting = this.act(text.includes("\n") ? "submit-paste" : "submit", { text })
+    acting.catch(() => {})
     try {
-      await this.act(text.includes("\n") ? "submit-paste" : "submit", { text })
+      await Promise.race([acting, gone])
     } catch (e) {
       this.turnOpen = false
       throw e

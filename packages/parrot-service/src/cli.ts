@@ -130,14 +130,19 @@ async function serve(args: string[]) {
   const fake = new FakeProvider({
     ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
   })
+  // Without --provider the providers are the built-in ones as they are: an agent in a terminal named fake is not
+  // the fake provider.
   const providers: Provider[] = []
-  for (const id of values.provider ?? builtin.map((p) => p.id)) {
-    const p = id === "fake" ? fake : builtin.find((b) => b.id === id)
+  for (const id of values.provider ?? []) {
+    const p = builtin.find((b) => b.id === id) ?? (id === "fake" ? fake : undefined)
     if (!p)
       fail(`there is no provider ${id}; the ones there are: ${builtin.map((b) => b.id).join(", ")}, and fake`)
     providers.push(p)
   }
+  if (!values.provider) providers.push(...builtin)
   if ((addFake || values["fake-transcripts"]) && !providers.includes(fake)) providers.push(fake)
+  for (const [i, p] of providers.entries())
+    if (providers.findIndex((q) => q.id === p.id) !== i) fail(`two providers are called ${p.id}`)
   const stateDir =
     values["state-dir"] ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "parrot")
   const store = values.memory ? new MemoryStore() : new SqliteStore(join(stateDir, "parrot.db"))

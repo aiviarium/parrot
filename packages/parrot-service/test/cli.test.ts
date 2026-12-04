@@ -40,6 +40,30 @@ describe("parrot serve --stdio", () => {
   })
 })
 
+describe("an agent in a terminal", () => {
+  const serve = (...args: string[]) =>
+    spawn(process.execPath, [CLI, "serve", "--stdio", "--memory", ...args], {
+      env: { ...process.env, ROOKERY_NODE: "host.test" },
+      killAfterMs: 5_000,
+    })
+
+  test("named fake is its own provider, not the fake one", async () => {
+    const { conn, exited } = serve("--terminal", "fake=tool")
+    const parent = await within(Session.accept(conn, {}), "the handshake")
+    const client = new AgentsClient(parent, "parrot")
+    const providers = await client.call("Providers.list", null)
+    expect(providers.map((p) => p.id)).toContain("fake")
+    expect(providers.find((p) => p.id === "fake")!.features).toEqual(["interrupt"])
+    await parent.close()
+    await within(exited, "the service to exit")
+  })
+
+  test("sharing an id with another provider is refused", async () => {
+    const { exited } = serve("--terminal", "fake=tool", "--fake")
+    expect((await within(exited, "the service to exit")).code).not.toBe(0)
+  })
+})
+
 describe("parrot interface", () => {
   const run = async (...args: string[]) => {
     const p = Bun.spawn([process.execPath, CLI, ...args], { stdout: "pipe", stderr: "pipe" })
