@@ -7,6 +7,7 @@
       "devDependencies": {
         "@aiviarium/sparrow": "https://github.com/aiviarium/sparrow/releases/download/v0.5.0/sparrow-0.5.0.tgz",
         "@biomejs/biome": "2.6.7",
+        "@rookery/sdk": "https://github.com/aiviarium/rookery/releases/download/v0.2.0/rookery-sdk-0.2.0.tgz",
       },
     },
     "packages/parrot-agents": {
@@ -78,6 +79,8 @@
     "@biomejs/cli-win32-arm64": ["@biomejs/cli-win32-arm64@2.6.7", "", { "os": "win32", "cpu": "arm64" }, "sha512-2nLivZfgcGMIXP/bI8w1FZP5JE2MetP+XZInyMQ7SvJBKlDoGrm/nRjN7uUi9dOaaSlpbRWkHSfb7PqcQR3nXg=="],
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.6.7", "", { "os": "win32", "cpu": "x64" }, "sha512-uYfH+n+IAtVz3lh7m6JxdjxfJ3WCvAJDE3spHIUbU955V42oKymlhiQiu92fAhXZb7KOjvRcrfImySQbc1MFFg=="],
+
+    "@rookery/sdk": ["@rookery/sdk@https://github.com/aiviarium/rookery/releases/download/v0.2.0/rookery-sdk-0.2.0.tgz", { "dependencies": { "@aiviarium/sparrow": "https://github.com/aiviarium/sparrow/releases/download/v0.5.0/sparrow-0.5.0.tgz" } }, "sha512-r8Oz01yawE3UFSdh8WVd6Cee87HGJrRMbGotGvhCAKRs0pIYjq/SqsL9wsUY/ewpd0Rc3p+W4fpuXLcB5GBrQg=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

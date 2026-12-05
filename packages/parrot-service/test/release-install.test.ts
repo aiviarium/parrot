@@ -1,7 +1,7 @@
 // The plugin's service task against a source that follows releases: Ansible runs tasks/service.yml with the
 // variables Rookery gives a task for such a source, the release being a made-up one served from a folder, and the
 // binary it installs is then started as the service of a Rookery dev host (webdev). scripts/test-rookery.sh builds
-// webdev from deps/rookery and the binary from this repository, and runs this file with PARROT_WEBDEV,
+// webdev of the pinned Rookery release and the binary from this repository, and runs this file with PARROT_WEBDEV,
 // PARROT_RELEASE_BIN and ansible-playbook on the PATH; without them it skips.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { createHash } from "node:crypto"

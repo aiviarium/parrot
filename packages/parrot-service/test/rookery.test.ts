@@ -1,6 +1,6 @@
 // The status hooks against a real Rookery host: Rookery's dev host (webdev) runs a terminal, and a program in it
 // reports through status.sh as Claude Code's hooks would, with a made-up payload. The host's own terminal status is
-// what the test waits on. scripts/test-rookery.sh builds webdev from deps/rookery and runs this file; without
+// what the test waits on. scripts/test-rookery.sh builds webdev of the pinned Rookery release and runs this file; without
 // PARROT_WEBDEV it skips.
 //
 // No CLI is started and nobody signs in: status.sh is run by a shell, the way a hook command runs it.

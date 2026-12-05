@@ -10,10 +10,10 @@ Parrot is early. The interface is version 1 and grows without breaking clients. 
 
 ## Quick start
 
-Parrot needs [Bun](https://bun.sh) 1.3 or later. Clone it with its submodules, then serve the fake provider, a scripted agent, on a hub:
+Parrot needs [Bun](https://bun.sh) 1.3 or later. Clone it, then serve the fake provider, a scripted agent, on a hub:
 
 ```bash
-git clone --recurse-submodules https://github.com/aiviarium/parrot
+git clone https://github.com/aiviarium/parrot
 cd parrot
 bun install
 bun packages/parrot-service/src/cli.ts serve --fake \
