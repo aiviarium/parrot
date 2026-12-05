@@ -4,7 +4,7 @@
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
-import { type ClaudeOffer, ClaudeProtocol, INHERITED } from "@aiviarium/parrot-agents/claude"
+import { type ClaudeOffer, ClaudeProtocol, checkPrompt, INHERITED } from "@aiviarium/parrot-agents/claude"
 import { ClaudeTranscript } from "@aiviarium/parrot-agents/claude-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
 import { agentKeys, clearAgentKey, setAgentKey } from "../agent-keys"
@@ -185,25 +185,24 @@ export class ClaudeProvider implements Provider {
         detail: `Claude Code ${version} is older than 2.1, which the provider needs`,
       }
     if (older(parts, [2, 1, 300])) info.modes = OLD_MODES
-    const env = this.env()
-    if (env.ANTHROPIC_API_KEY) info.credential = "apiKey"
-    else if (env.CLAUDE_CODE_OAUTH_TOKEN) info.credential = "account"
-    else {
-      // Only `loggedIn` is read, so the account's details stay out of the service.
-      const a = await probe([...this.command, "auth", "status", "--json"], env)
-      let loggedIn: unknown
-      if ("stdout" in a)
-        try {
-          loggedIn = JSON.parse(a.stdout).loggedIn
-        } catch {}
-      if (loggedIn === false)
-        return {
-          ...info,
-          status: "signedOut",
-          detail: "Claude Code is not signed in: sign in through Providers.signIn",
-        }
-      if (loggedIn === true) info.credential = "account"
-    }
+    // The CLI's own status decides, as it does for the CLI itself: a key in the environment is not taken for
+    // a sign-in here. Only `loggedIn` and the kind of credential are read, so the account's details stay out
+    // of the service, and the key is never sent anywhere by the service.
+    const a = await probe([...this.command, "auth", "status", "--json"], this.env())
+    let auth: { loggedIn?: unknown; authMethod?: unknown } = {}
+    if ("stdout" in a)
+      try {
+        auth = JSON.parse(a.stdout)
+      } catch {}
+    if (auth.loggedIn === false)
+      return {
+        ...info,
+        status: "signedOut",
+        detail: "Claude Code is not signed in: sign in through Providers.signIn",
+      }
+    if (auth.loggedIn !== true)
+      return { ...info, status: "error", detail: `${this.command[0]} auth status gave no answer` }
+    info.credential = auth.authMethod === "api_key" ? "apiKey" : "account"
     return info
   }
 
@@ -245,6 +244,10 @@ export class ClaudeProvider implements Provider {
   learn(offer: ClaudeOffer) {
     if (offer.models?.length) this.offer.models = offer.models
     if (offer.commands) this.offer.commands = offer.commands
+  }
+
+  checkPrompt(prompt: PromptPayload) {
+    checkPrompt(prompt)
   }
 
   async start(opts: StartOptions, sink: Sink): Promise<Binding> {

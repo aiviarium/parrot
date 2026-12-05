@@ -43,6 +43,20 @@ describe("the Codex provider", () => {
     })
   })
 
+  test("a key in the environment is not a sign-in: the CLI's own status decides", async () => {
+    // The real `codex login status` reads only what the CLI stored, so a key variable alone is "Not logged in".
+    const keyed = codex({
+      FAKE_CODEX_SIGNED_OUT: "1",
+      OPENAI_API_KEY: "sk-made-up-key",
+      CODEX_API_KEY: "sk-made-up-2",
+    })
+    expect((await keyed.runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
+    expect((await codex().runtime.listProviders())[0]).toMatchObject({
+      status: "ready",
+      credential: "account",
+    })
+  })
+
   test("a turn streams, and the session gets the thread's id and rollout", async () => {
     const { runtime, cwd, home } = codex()
     const s = await runtime.start(

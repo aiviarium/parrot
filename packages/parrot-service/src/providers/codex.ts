@@ -159,18 +159,18 @@ export class CodexProvider implements Provider {
         status: "unsupported",
         detail: `Codex ${version} is older than ${OLDEST.join(".")}, whose app server the provider needs`,
       }
-    if (env.OPENAI_API_KEY || env.CODEX_API_KEY) info.credential = "apiKey"
-    else {
-      // The status goes to the error output, and only whether it names a key is read: it shows part of the key.
-      const a = await probe([...this.command, "login", "status"], env, 10_000, true)
-      if ("code" in a && a.code !== 0)
-        return {
-          ...info,
-          status: "signedOut",
-          detail: "Codex is not signed in: sign in through Providers.signIn",
-        }
-      if ("stdout" in a) info.credential = /API key/i.test(a.stdout) ? "apiKey" : "account"
-    }
+    // The CLI's own status decides, and a key in the environment is not taken for a sign-in. The status goes to
+    // the error output, and only whether it names a key is read: it shows part of the key.
+    const a = await probe([...this.command, "login", "status"], env, 10_000, true)
+    if ("error" in a)
+      return { ...info, status: "error", detail: `${this.command[0]} login status gave no answer` }
+    if (a.code !== 0)
+      return {
+        ...info,
+        status: "signedOut",
+        detail: "Codex is not signed in: sign in through Providers.signIn",
+      }
+    info.credential = /API key/i.test(a.stdout) ? "apiKey" : "account"
     await this.models().catch(() => {})
     return info
   }

@@ -12,10 +12,16 @@ import { createInterface } from "node:readline"
 
 const args = process.argv.slice(2)
 const state = process.env.FAKE_CLAUDE_STATE
-const signedIn = () => (state ? existsSync(state) : !process.env.FAKE_CLAUDE_SIGNED_OUT)
+// Like the real CLI, a key in the environment counts as signed in, and the status says so.
+const signedIn = () =>
+  process.env.ANTHROPIC_API_KEY || (state ? existsSync(state) : !process.env.FAKE_CLAUDE_SIGNED_OUT)
 if (args.includes("--version")) process.stdout.write("2.1.325 (Claude Code, fake)\n")
+else if (args[0] === "auth" && args[1] === "status" && process.env.FAKE_CLAUDE_STATUS_GARBAGE)
+  process.stdout.write("something went wrong\n")
 else if (args[0] === "auth" && args[1] === "status")
-  process.stdout.write(`${JSON.stringify({ loggedIn: signedIn(), authMethod: "fake" })}\n`)
+  process.stdout.write(
+    `${JSON.stringify({ loggedIn: !!signedIn(), authMethod: process.env.ANTHROPIC_API_KEY ? "api_key" : "fake" })}\n`,
+  )
 else if (args[0] === "auth" && args[1] === "logout") {
   if (state) rmSync(state, { force: true })
   process.stdout.write("Successfully logged out\n")

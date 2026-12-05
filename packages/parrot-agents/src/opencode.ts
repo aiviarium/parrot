@@ -39,6 +39,18 @@ export function models(answer: Json): Choice[] {
     }))
 }
 
+/** The agents a person can pick as a session's mode: the primary ones that are not hidden, in `GET /api/agent`. */
+export function agents(answer: Json): Choice[] {
+  return ((answer.data ?? []) as Json[])
+    .filter((a) => a.mode === "primary" && !a.hidden)
+    .map((a) => ({
+      id: String(a.id),
+      label: String(a.name ?? a.id),
+      ...(a.description ? { description: String(a.description) } : {}),
+      efforts: [],
+    }))
+}
+
 /** The commands in a `GET /api/command` answer. */
 export function commands(answer: Json): Command[] {
   return ((answer.data ?? []) as Json[]).map((c) => ({

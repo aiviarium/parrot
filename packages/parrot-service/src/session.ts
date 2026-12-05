@@ -107,7 +107,7 @@ export class SessionRuntime {
     return this.serial(async () => {
       this.load()
       if (this.follow) this.stopFollowing()
-      const payload = payloadOf(prompt)
+      const payload = acceptedBy(this.ctx.provider, prompt)
       const id = newId("u")
       const body = (state: "queued" | "sent" | "steered"): ItemBody => ({
         variant: "user",
@@ -980,6 +980,17 @@ export class SessionRuntime {
     Object.assign(this.info, fields)
     this.refresh()
   }
+}
+
+/** The prompt as the provider's CLI would get it, or an invalid_argument error when the CLI cannot take it. */
+export function acceptedBy(provider: Provider, prompt: Prompt): PromptPayload {
+  const payload = payloadOf(prompt)
+  try {
+    provider.checkPrompt?.(payload)
+  } catch (e) {
+    throw new ParrotError("invalid_argument", messageOf(e))
+  }
+  return payload
 }
 
 function payloadOf(p: Prompt): PromptPayload {

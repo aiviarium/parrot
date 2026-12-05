@@ -41,8 +41,10 @@ An interrupt is `POST /api/session/{id}/interrupt`, and a new model `POST /api/s
 | Setting | Values | Changes |
 | --- | --- | --- |
 | Model | Every model of opencode's providers, as `provider/id` | Live |
+| Mode | The primary agents opencode lists, such as `build` and `plan` | Live |
+| Effort | The name of a variant of the session's model | Live, and it needs a model |
 
-A session started without a model gets opencode's own. opencode has no effort setting, and its agents are not offered as modes.
+A session started without a model gets opencode's own, and then takes no effort, since a variant belongs to a model. A mode is the session's agent. A stopped session that starts again gets the mode, model and effort it was left with. The provider doesn't list efforts, as opencode's catalog names each model's variants in its own way.
 
 ## Sessions kept elsewhere
 
@@ -54,8 +56,10 @@ The provider starts a short-lived server to list the sessions opencode keeps (`G
 | --- | --- |
 | `missing` | `opencode --version` fails |
 | `unsupported` | The version is older than 1.19 |
+| `signedOut` | `opencode auth list` shows no credential or key in the environment |
+| `error` | `opencode auth list` fails |
 | `ready` | Otherwise |
 
-opencode signs in per model provider, and its models list only what it can use, so the provider doesn't report `signedOut`. It asks a short-lived server for the models and commands when it first checks the CLI, and again after five minutes, and after a sign-in or sign-out.
+A probe runs only `opencode --version` and `opencode auth list`, and starts no server. One short-lived server finds the models, modes and commands when the provider first checks a signed-in CLI, and a session's own server updates them after that. The provider asks again after five minutes, and after a sign-in or sign-out.
 
 Signing in through the service signs in to one integration the way `SignInInput.method` names, such as `openai/chatgpt-headless`: the CLI shows a code to enter on a page. See [Signing in](providers.md#signing-in). The `anthropic/key` and `openai/key` methods take an API key, which the CLI keeps in its own store. Its forms are filled in with `opencode auth login` in a terminal.

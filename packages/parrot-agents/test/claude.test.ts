@@ -383,4 +383,64 @@ describe("ClaudeProtocol", () => {
     ])
     expect(m.session_id).toBe(sid)
   })
+
+  test("a prompt that is a slash command keeps its text as the last block, where Claude Code reads it", () => {
+    const { p } = setup()
+    const m = JSON.parse(
+      p.userMessage({
+        text: "/compact keep the plan",
+        context: [{ uri: "note://1", text: "Ship it" }],
+        attachments: [{ name: "a.png", contentType: "image/png", data: new Uint8Array([1]) }],
+      }),
+    )
+    expect(m.message.content.at(-1)).toEqual({ type: "text", text: "/compact keep the plan" })
+  })
+
+  test("images, PDFs and text files are passed as what they are, with their kind in any case", () => {
+    const { p } = setup()
+    const m = JSON.parse(
+      p.userMessage({
+        text: "Look",
+        context: [],
+        attachments: [
+          { name: "a.PNG", contentType: "IMAGE/PNG", data: new Uint8Array([1]) },
+          { name: "b.pdf", contentType: "application/pdf", data: new Uint8Array([2]) },
+          { name: "c.json", contentType: "application/json", data: new TextEncoder().encode('{"a":1}') },
+          { name: "d.md", contentType: "text/markdown", data: new TextEncoder().encode("# Hi") },
+        ],
+      }),
+    )
+    expect(m.message.content.slice(0, -1)).toEqual([
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AQ==" } },
+      {
+        type: "document",
+        title: "b.pdf",
+        source: { type: "base64", media_type: "application/pdf", data: "Ag==" },
+      },
+      {
+        type: "document",
+        title: "c.json",
+        source: { type: "text", media_type: "text/plain", data: '{"a":1}' },
+      },
+      { type: "document", title: "d.md", source: { type: "text", media_type: "text/plain", data: "# Hi" } },
+    ])
+  })
+
+  test("a binary file is refused with what Claude Code takes, not decoded as text", () => {
+    const { p } = setup()
+    const prompt = (name: string, contentType: string, data: Uint8Array) => ({
+      text: "x",
+      context: [],
+      attachments: [{ name, contentType, data }],
+    })
+    expect(() => p.userMessage(prompt("a.zip", "application/zip", new Uint8Array([80, 75, 3, 4])))).toThrow(
+      'Claude Code takes PNG, JPEG, GIF and WebP images, PDFs and text files, and "a.zip" is application/zip',
+    )
+    expect(() => p.userMessage(prompt("a.bmp", "image/bmp", new Uint8Array([66, 77])))).toThrow("a.bmp")
+    // Text by its type, and binary by its bytes.
+    expect(() => p.userMessage(prompt("a.txt", "text/plain", new Uint8Array([0xff, 0xfe, 0, 1])))).toThrow(
+      "not valid text",
+    )
+    expect(() => p.userMessage(prompt("a", "", new Uint8Array([65])))).toThrow("of no known type")
+  })
 })

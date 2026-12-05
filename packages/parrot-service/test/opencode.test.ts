@@ -1,16 +1,17 @@
 // The opencode provider against the fake opencode server of @aiviarium/parrot-agents, which serves the v2
 // routes and event stream and keeps sessions in a folder of the test's own.
 import { describe, expect, test } from "bun:test"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { OpencodeProvider } from "../src/providers/opencode"
 import { folder, idleAfter, runtimeWith, watch } from "./helpers"
 
 const FAKE = join(import.meta.dir, "../../parrot-agents/fake/fake-opencode.mjs")
 
-function opencode(home = folder()) {
+function opencode(home = folder(), env: Record<string, string> = { FAKE_OPENCODE_ENV_KEY: "1" }) {
   const provider = new OpencodeProvider({
     command: [process.execPath, FAKE],
-    env: { FAKE_OPENCODE_HOME: home },
+    env: { FAKE_OPENCODE_HOME: home, ...env },
   })
   return { provider, home, ...runtimeWith([provider]) }
 }
@@ -21,6 +22,29 @@ describe("the opencode provider", () => {
     expect(p).toMatchObject({ id: "opencode", label: "opencode", status: "ready", version: "2.4.4" })
     expect(p!.models.map((m) => m.id)).toEqual(["fake/fake-1", "fake/fake-2"])
     expect(p!.commands.map((c) => c.name)).toEqual(["review"])
+    expect(p!.modes.map((m) => m.id)).toEqual(["build", "plan"])
+  })
+
+  test("is signed out without a credential, and says how to sign in", async () => {
+    const [p] = await opencode(folder(), {}).runtime.listProviders()
+    expect(p).toMatchObject({ status: "signedOut" })
+    expect(p!.signInMethods?.length).toBeGreaterThan(0)
+  })
+
+  test("a probe starts no server of its own: one run finds the offer, and later listings reuse it", async () => {
+    const log = join(folder(), "servers.log")
+    const { runtime, provider } = opencode(folder(), {
+      FAKE_OPENCODE_ENV_KEY: "1",
+      FAKE_OPENCODE_SERVER_LOG: log,
+    })
+    await runtime.listProviders()
+    const started = () => (existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0)
+    expect(started()).toBe(1)
+    for (let i = 0; i < 3; i++) {
+      provider.refresh()
+      await runtime.listProviders()
+    }
+    expect(started()).toBe(1)
   })
 
   test("a turn streams, with reasoning, a tool and a subagent", async () => {
@@ -141,5 +165,49 @@ describe("opencode's sessions", () => {
     await here.runtime.prompt({ session: s.id, prompt: { text: "[[recall]]" } })
     await m.until((x) => x.texts().length === 2 && x.session?.state === "idle", "the resumed turn")
     expect(m.texts()).toEqual(["One", "Before this you said: first [[text:One]]"])
+  })
+})
+
+describe("opencode's mode and effort", () => {
+  test("a session starts in the agent and with the variant that were chosen, and both change later", async () => {
+    const { runtime, cwd } = opencode()
+    const s = await runtime.start(
+      { provider: "opencode", cwd, model: "fake/fake-2", mode: "plan", effort: "high" },
+      "",
+    )
+    expect(s).toMatchObject({ model: "fake/fake-2", mode: "plan", effort: "high" })
+    const m = watch(runtime, s.id)
+    await runtime.prompt({ session: s.id, prompt: { text: "[[settings]]" } })
+    await m.until(idleAfter(1), "the first turn")
+    await runtime.configure({ session: s.id, mode: "build", effort: "low" })
+    expect(runtime.get(s.id)).toMatchObject({ mode: "build", effort: "low" })
+    await runtime.prompt({ session: s.id, prompt: { text: "[[settings]]" } })
+    await m.until(idleAfter(2), "the second turn")
+    expect(m.texts()).toEqual([
+      "Settings: model=fake/fake-2 variant=high agent=plan",
+      "Settings: model=fake/fake-2 variant=low",
+    ])
+  })
+
+  test("they are applied when a stopped session is taken up again", async () => {
+    const { runtime, cwd } = opencode()
+    const s = await runtime.start({ provider: "opencode", cwd, model: "fake/fake-1" }, "")
+    await runtime.configure({ session: s.id, mode: "plan", model: "fake/fake-2", effort: "medium" })
+    await runtime.stop(s.id)
+    const m = watch(runtime, s.id)
+    await runtime.prompt({ session: s.id, prompt: { text: "[[settings]]" } })
+    await m.until(idleAfter(1), "the turn")
+    expect(m.texts()).toEqual(["Settings: model=fake/fake-2 variant=medium agent=plan"])
+  })
+
+  test("an effort needs a model, and a refused setting leaves the session as it was", async () => {
+    const { runtime, cwd } = opencode()
+    const s = await runtime.start({ provider: "opencode", cwd }, "")
+    const refused = await runtime.configure({ session: s.id, effort: "high" }).then(
+      () => "ok",
+      (e: Error) => e.message,
+    )
+    expect(refused).toContain("needs a model")
+    expect(runtime.get(s.id).effort).not.toBe("high")
   })
 })

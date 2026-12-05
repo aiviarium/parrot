@@ -40,6 +40,46 @@ describe("the Claude Code provider", () => {
     expect((await out.runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
   })
 
+  test("a key in the environment is not a sign-in: the CLI's own status decides", async () => {
+    // The fake says, as the real CLI does, that a key in its environment is a sign-in with a key.
+    const keyed = claude({ ANTHROPIC_API_KEY: "sk-made-up-key" })
+    expect((await keyed.runtime.listProviders())[0]).toMatchObject({ status: "ready", credential: "apiKey" })
+    const out = claude({ FAKE_CLAUDE_SIGNED_OUT: "1" })
+    expect((await out.runtime.listProviders())[0]).toMatchObject({ status: "signedOut" })
+    const account = claude()
+    expect((await account.runtime.listProviders())[0]).toMatchObject({
+      status: "ready",
+      credential: "account",
+    })
+  })
+
+  test("a status that does not answer is an error, not a ready CLI", async () => {
+    const { runtime } = claude({ FAKE_CLAUDE_STATUS_GARBAGE: "1" })
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "error" })
+  })
+
+  test("an attachment Claude Code cannot take is refused before anything changes", async () => {
+    const { runtime, cwd } = claude()
+    const zip = { name: "a.zip", contentType: "application/zip", data: new Uint8Array([80, 75]) }
+    const code = (p: Promise<unknown>) =>
+      p.then(
+        () => "ok",
+        (e: ParrotError) => `${e.code}: ${e.message}`,
+      )
+    expect(
+      await code(runtime.start({ provider: "claude", cwd, prompt: { text: "x", attachments: [zip] } }, "")),
+    ).toContain("invalid_argument: Claude Code takes")
+    expect(runtime.list({})).toEqual([])
+    const s = await runtime.start({ provider: "claude", cwd }, "")
+    expect(
+      await code(runtime.prompt({ session: s.id, prompt: { text: "x", attachments: [zip] } })),
+    ).toContain("invalid_argument")
+    const m = watch(runtime, s.id)
+    await m.until((x) => x.synced, "synced")
+    expect(m.of("user")).toEqual([])
+    expect(runtime.get(s.id).state).toBe("idle")
+  })
+
   test("a turn streams, and the session gets the CLI's id and transcript", async () => {
     const { runtime, cwd, configDir, provider } = claude()
     const s = await runtime.start(

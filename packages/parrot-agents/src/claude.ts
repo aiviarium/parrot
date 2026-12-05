@@ -145,8 +145,13 @@ export class ClaudeProtocol {
     return r
   }
 
-  /** The user message for a prompt: the context first, then images and files, then what was written. */
+  /**
+   * The user message for a prompt: the context first, then images and files, then what was written. The text
+   * is the last block on purpose: Claude Code reads a slash command from the last block, and treats a prompt
+   * whose command comes first as plain text for the model. Throws what `checkPrompt` finds wrong with it.
+   */
   userMessage(prompt: PromptPayload): string {
+    checkPrompt(prompt)
     const content: Json[] = []
     for (const c of prompt.context) {
       content.push({
@@ -155,16 +160,20 @@ export class ClaudeProtocol {
       })
     }
     for (const f of prompt.attachments) {
-      const data = base64(f.data)
-      if (f.contentType.startsWith("image/"))
-        content.push({ type: "image", source: { type: "base64", media_type: f.contentType, data } })
-      else if (f.contentType === "application/pdf")
-        content.push({ type: "document", source: { type: "base64", media_type: f.contentType, data } })
+      const type = f.contentType.toLowerCase()
+      if (IMAGE_TYPES.has(type))
+        content.push({ type: "image", source: { type: "base64", media_type: type, data: base64(f.data) } })
+      else if (type === "application/pdf")
+        content.push({
+          type: "document",
+          title: f.name,
+          source: { type: "base64", media_type: type, data: base64(f.data) },
+        })
       else
         content.push({
           type: "document",
           title: f.name,
-          source: { type: "text", media_type: "text/plain", data: new TextDecoder().decode(f.data) },
+          source: { type: "text", media_type: "text/plain", data: textOf(f.data)! },
         })
     }
     content.push({ type: "text", text: prompt.text })
@@ -687,6 +696,49 @@ export function unifiedDiff(path: string, before: string, after: string): string
 
 function escapeAttr(s: string) {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+}
+
+/** The image types the API takes. */
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+/** Types other than text/* whose bytes are text. */
+const TEXT_TYPES = new Set([
+  "application/json",
+  "application/x-ndjson",
+  "application/xml",
+  "application/yaml",
+  "application/x-yaml",
+  "application/toml",
+  "application/javascript",
+  "application/typescript",
+  "application/sql",
+  "application/x-sh",
+])
+
+/** The bytes as text, or undefined when they are not valid UTF-8 or hold a NUL, as a binary file does. */
+function textOf(data: Uint8Array): string | undefined {
+  if (data.includes(0)) return undefined
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(data)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Throws, with what to do about it, when an attachment is not something Claude Code takes: PNG, JPEG, GIF and
+ * WebP images, PDFs, and text. Binaries are refused rather than decoded as text, which would send the model noise.
+ */
+export function checkPrompt(prompt: PromptPayload): void {
+  for (const f of prompt.attachments) {
+    const type = f.contentType.toLowerCase()
+    if (IMAGE_TYPES.has(type) || type === "application/pdf") continue
+    const texty = type.startsWith("text/") || TEXT_TYPES.has(type) || /\+(json|xml)$/.test(type)
+    if (texty && textOf(f.data) !== undefined) continue
+    throw new Error(
+      `Claude Code takes PNG, JPEG, GIF and WebP images, PDFs and text files, and "${f.name}" is ${f.contentType || "of no known type"}${texty ? " but not valid text" : ""}`,
+    )
+  }
 }
 
 function base64(data: Uint8Array): string {
