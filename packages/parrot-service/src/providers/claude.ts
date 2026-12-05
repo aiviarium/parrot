@@ -360,6 +360,8 @@ export class ClaudeBinding implements Binding {
   private settings: Settings
   private pending: Settings | undefined
   private sessionId: string | undefined
+  /** The CLI is being started again: what is written waits for the new one, which takes the old one's place. */
+  private restarting: Promise<void> | undefined
 
   constructor(
     private readonly provider: ClaudeProvider,
@@ -434,12 +436,14 @@ export class ClaudeBinding implements Binding {
   }
 
   async send(prompt: PromptPayload) {
+    await this.restarted()
     this.running = true
     this.interrupting = false
     this.write(prompt)
   }
 
   async steer(prompt: PromptPayload) {
+    await this.restarted()
     this.write(prompt)
   }
 
@@ -454,9 +458,10 @@ export class ClaudeBinding implements Binding {
   }
 
   async configure(s: Settings) {
-    Object.assign(this.settings, s)
+    await this.restarted()
     if (s.model) await this.protocol!.request("set_model", { model: s.model })
     if (s.mode) await this.protocol!.request("set_permission_mode", { mode: s.mode })
+    Object.assign(this.settings, s)
     // The effort is a flag of the CLI: it takes effect when the CLI starts again, before the next turn.
     if (s.effort) {
       if (this.running) this.pending = { ...this.pending, effort: s.effort }
@@ -470,8 +475,14 @@ export class ClaudeBinding implements Binding {
   }
 
   private write(prompt: PromptPayload) {
+    // A CLI that has ended cannot take the prompt, which must not look as if it had.
+    if (!this.proc?.write(this.protocol!.userMessage(prompt))) throw new Error("Claude Code is not running")
     this.untaken++
-    this.proc!.write(this.protocol!.userMessage(prompt))
+  }
+
+  /** Resolves once a restart in progress is over, and rejects when it failed. */
+  private async restarted() {
+    while (this.restarting) await this.restarting
   }
 
   private turnEnded(end: TurnEnd) {
@@ -486,22 +497,36 @@ export class ClaudeBinding implements Binding {
     this.interrupting = false
     if (this.pending) {
       this.pending = undefined
-      void this.respawn().catch((e) => {
-        this.sink.exited(`Claude Code did not start again: ${(e as Error).message}`)
-      })
+      // A failed restart is reported as the CLI's end; there is nobody to throw to.
+      void this.respawn().catch(() => {})
     }
   }
 
-  /** Starts the CLI again on the same session, so flags that changed take effect. */
-  private async respawn() {
-    const old = this.proc
-    this.respawning = true
-    try {
-      await old?.stop()
-      await this.spawn(this.sessionId)
-    } finally {
-      this.respawning = false
+  /**
+   * Starts the CLI again on the same session, so flags that changed take effect. Restarts run one after
+   * another, and writes wait for them, so none goes to the CLI that is ending. A restart that fails ends
+   * the session's run, as a CLI that crashed would.
+   */
+  private respawn(): Promise<void> {
+    const after = (this.restarting ?? Promise.resolve()).catch(() => {})
+    const p = after.then(async () => {
+      this.respawning = true
+      try {
+        await this.proc?.stop()
+        await this.spawn(this.sessionId)
+      } catch (e) {
+        this.sink.exited(`Claude Code did not start again: ${(e as Error).message}`)
+        throw e
+      } finally {
+        this.respawning = false
+      }
+    })
+    this.restarting = p
+    const clear = () => {
+      if (this.restarting === p) this.restarting = undefined
     }
+    p.then(clear, clear)
+    return p
   }
 
   private exited(proc: CliProcess, code: number | null, stderr: string) {

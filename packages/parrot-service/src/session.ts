@@ -4,8 +4,9 @@
 // an event. A watcher that comes back with the last number it saw gets what changed since, read from the
 // sequence numbers the store keeps with each item and turn, so there is no event log to keep or trim.
 //
-// Control calls (prompt, interrupt, configure, stop, unqueue) run one at a time, in the order they came.
-// What the CLI reports arrives through a sink tied to one run of it, and is dropped once that run is over.
+// Control calls (prompt, interrupt, configure, stop, unqueue, answer) run one at a time, in the order they
+// came, and change the session only once the CLI has taken what they send. What the CLI reports arrives
+// through a sink tied to one run of it, and is dropped once that run is over.
 import type {
   Answer,
   AnswerInput,
@@ -37,6 +38,8 @@ export const OUTPUT_MAX = 64 * 1024
 /** How many live events a watcher may fall behind before it is ended. */
 export const WATCH_BACKLOG = 10_000
 const HISTORY_PAGE = 200
+/** How many answered or cancelled requests a session keeps, for watchers that come back after a gap. */
+export const REQUESTS_KEPT = 32
 
 export interface SessionContext {
   provider: Provider
@@ -71,6 +74,10 @@ export class SessionRuntime {
   private follow: AbortController | undefined
   private stopping = false
   private lost = false
+  /** The session was removed: nothing it still has in flight may write it back or announce it. */
+  private removed = false
+  /** The highest sequence number of a request that was pruned, which a watcher behind it cannot be sent. */
+  private prunedSeq = 0
   private readonly watchers = new Set<Channel<Event>>()
   private chain: Promise<unknown> = Promise.resolve()
   /** The session as last announced, without the fields that change with every event. */
@@ -137,16 +144,27 @@ export class SessionRuntime {
           throw new ParrotError("unimplemented", `${this.info.provider} cannot steer a running turn`)
         if (!this.binding) throw new ParrotError("failed_precondition", "the turn runs outside Parrot")
         const turn = this.current.id
-        this.putItem(id, body("steered"), { source: "runtime", turn })
+        // The prompt shows as steered only once the CLI has taken it.
         await this.binding.steer(payload)
+        this.putItem(id, body("steered"), { source: "runtime", turn })
         return { item: id, delivered: "steered", turn }
       }
+      if (delivery === "interrupt") await this.canInterrupt()
       this.putItem(id, body("queued"), { source: "runtime", turn: null })
       if (delivery === "interrupt") {
         this.queue.unshift({ item: id, payload })
         this.info.queuePaused = false
         this.refresh()
-        await this.interruptTurn()
+        try {
+          await this.interruptTurn()
+        } catch (e) {
+          // The prompt was refused with the interrupt, so it is not waiting for a turn that won't end.
+          const i = this.queue.findIndex((q) => q.item === id)
+          if (i >= 0) this.queue.splice(i, 1)
+          this.removeItem(id)
+          this.refresh()
+          throw e
+        }
       } else {
         this.queue.push({ item: id, payload })
         this.refresh()
@@ -158,9 +176,17 @@ export class SessionRuntime {
   interrupt(): Promise<void> {
     return this.serial(async () => {
       if (!this.current) return
+      await this.canInterrupt()
+      const paused = this.info.queuePaused
       if (this.queue.length) this.info.queuePaused = true
       this.refresh()
-      await this.interruptTurn()
+      try {
+        await this.interruptTurn()
+      } catch (e) {
+        this.info.queuePaused = paused
+        this.refresh()
+        throw e
+      }
     })
   }
 
@@ -172,14 +198,16 @@ export class SessionRuntime {
     labels?: Record<string, string>
   }): Promise<Session> {
     return this.serial(async () => {
-      if (change.title !== undefined) this.info.title = change.title
-      if (change.labels) this.info.labels = { ...change.labels }
       const settings: Settings = {}
       for (const k of ["model", "effort", "mode"] as const) {
         const v = change[k]
-        if (v !== undefined && v !== this.info[k]) settings[k] = this.info[k] = v
+        if (v !== undefined && v !== this.info[k]) settings[k] = v
       }
+      // Nothing changes if the CLI refuses the settings.
       if (this.binding && Object.keys(settings).length) await this.binding.configure(settings)
+      Object.assign(this.info, settings)
+      if (change.title !== undefined) this.info.title = change.title
+      if (change.labels) this.info.labels = { ...change.labels }
       this.refresh()
       return this.snapshot()
     })
@@ -187,22 +215,39 @@ export class SessionRuntime {
 
   stop(): Promise<Session> {
     return this.serial(async () => {
-      if (this.follow) this.stopFollowing()
-      // A CLI still starting is dropped as soon as it is up.
-      this.run++
-      const b = this.binding
-      if (b) {
-        this.stopping = true
-        try {
-          await b.close()
-        } finally {
-          // The binding may end without telling its sink; end what it left the same way.
-          if (this.binding === b) this.ended(undefined)
-        }
-      }
-      this.refresh()
+      await this.end()
       return this.snapshot()
     })
+  }
+
+  /**
+   * Ends the session for good: stops its CLI, then leaves a tombstone, so what is still in flight, such as
+   * a refresh of the workspace, cannot write the session back or announce it, and calls queued behind this
+   * one find it gone.
+   */
+  discard(): Promise<void> {
+    return this.serial(async () => {
+      await this.end()
+      this.removed = true
+      this.queue.length = 0
+    })
+  }
+
+  private async end() {
+    if (this.follow) this.stopFollowing()
+    // A CLI still starting is dropped as soon as it is up.
+    this.run++
+    const b = this.binding
+    if (b) {
+      this.stopping = true
+      try {
+        await b.close()
+      } finally {
+        // The binding may end without telling its sink; end what it left the same way.
+        if (this.binding === b) this.ended(undefined)
+      }
+    }
+    this.refresh()
   }
 
   unqueue(item: string): Promise<void> {
@@ -221,25 +266,36 @@ export class SessionRuntime {
     })
   }
 
-  async answer(input: AnswerInput, principal: string): Promise<Request> {
-    const open = this.requests.get(input.request)
-    if (!open) throw new ParrotError("not_found", `request ${input.request} does not exist`)
-    if (open.request.status !== "open")
-      throw new ParrotError("aborted", `request ${input.request} is no longer open`)
-    const answer = answerFor(open.request.body, input)
-    const binding = this.binding
-    if (!binding) throw new ParrotError("failed_precondition", "the CLI that asked runs outside Parrot")
-    // The first answer wins: the request closes before the CLI hears of it.
-    const request: Request = {
-      ...open.request,
-      status: "answered",
-      answer,
-      ...(principal ? { answeredBy: principal } : {}),
-    }
-    this.putRequest(request)
-    this.refresh()
-    await binding.answer(request.id, answer)
-    return structuredClone(request)
+  answer(input: AnswerInput, principal: string): Promise<Request> {
+    // The first answer wins, and the calls take turns, so a second one finds the request closed.
+    return this.serial(async () => {
+      const open = this.requests.get(input.request)
+      if (!open) throw new ParrotError("not_found", `request ${input.request} does not exist`)
+      if (open.request.status !== "open")
+        throw new ParrotError("aborted", `request ${input.request} is no longer open`)
+      const answer = answerFor(open.request.body, input)
+      const binding = this.binding
+      if (!binding) throw new ParrotError("failed_precondition", "the CLI that asked runs outside Parrot")
+      // A CLI that does not take the answer leaves the request open, to be answered again.
+      try {
+        await binding.answer(input.request, answer)
+      } catch (e) {
+        if (e instanceof ParrotError) throw e
+        throw new ParrotError("failed_precondition", `the CLI did not take the answer: ${messageOf(e)}`)
+      }
+      const now = this.requests.get(input.request)!.request
+      // The turn may have ended while the CLI took the answer, which closed the request.
+      if (now.status !== "open") return structuredClone(now)
+      const request: Request = {
+        ...now,
+        status: "answered",
+        answer,
+        ...(principal ? { answeredBy: principal } : {}),
+      }
+      this.putRequest(request)
+      this.refresh()
+      return structuredClone(request)
+    })
   }
 
   /** Starts the CLI, if it does not run yet. */
@@ -356,7 +412,8 @@ export class SessionRuntime {
     this.load()
     const backlog: Event[] = []
     const at = this.ctx.now()
-    const reset = after !== undefined && after > this.info.seq
+    // A watcher behind a pruned request cannot be told how it ended, so it starts over.
+    const reset = after !== undefined && (after > this.info.seq || after < this.prunedSeq)
     const since = after === undefined || reset ? -1 : after
     if (reset) backlog.push({ seq: 0, at, body: { variant: "reset", value: null } })
     if (this.info.seq > since) backlog.push(this.event({ variant: "session", value: this.snapshot() }, at))
@@ -486,7 +543,10 @@ export class SessionRuntime {
       if (isItem(e) && e.turn === turn.id && e.streaming) this.patchItem(e.id, {}, false)
     this.refresh()
     void this.refreshWorkspace()
-    if (this.queue.length && !this.info.queuePaused) void this.serial(() => this.startNext())
+    if (this.queue.length && !this.info.queuePaused)
+      void this.serial(() => this.startNext()).catch((e) =>
+        this.ctx.log(`session ${this.id}: ${messageOf(e)}`),
+      )
   }
 
   private async startNext() {
@@ -513,12 +573,17 @@ export class SessionRuntime {
     }
   }
 
-  private async interruptTurn() {
+  /** Throws unless the running turn can be interrupted, before anything has changed. */
+  private async canInterrupt() {
     if (!this.current) return
     if (!this.binding) throw new ParrotError("failed_precondition", "the turn runs outside Parrot")
     if (!(await this.features()).includes("interrupt"))
       throw new ParrotError("unimplemented", `${this.info.provider} cannot interrupt a turn`)
-    await this.binding.interrupt()
+  }
+
+  private async interruptTurn() {
+    await this.canInterrupt()
+    await this.binding?.interrupt()
   }
 
   // ── items ──
@@ -609,6 +674,16 @@ export class SessionRuntime {
     const seq = this.nextSeq()
     this.requests.set(request.id, { request, seq })
     this.emit({ variant: "request", value: request })
+    if (request.status !== "open") this.pruneRequests()
+  }
+
+  /** Forgets the oldest closed requests beyond the ones kept. */
+  private pruneRequests() {
+    const closed = [...this.requests.values()].filter((r) => r.request.status !== "open")
+    for (const r of closed.slice(0, Math.max(0, closed.length - REQUESTS_KEPT))) {
+      this.requests.delete(r.request.id)
+      this.prunedSeq = Math.max(this.prunedSeq, r.seq)
+    }
   }
 
   // ── bookkeeping ──
@@ -660,6 +735,7 @@ export class SessionRuntime {
 
   /** Brings the session's derived fields up to date, and announces it when anything worth showing changed. */
   refresh() {
+    if (this.removed) return
     const info = this.info
     info.queued = this.queue.length
     if (!info.queued) info.queuePaused = false
@@ -693,6 +769,7 @@ export class SessionRuntime {
 
   private async refreshWorkspace() {
     const ws = await this.ctx.workspace(this.info.workspace.path)
+    if (this.removed) return
     if (JSON.stringify(ws) === JSON.stringify(this.info.workspace)) return
     this.info.workspace = ws
     this.refresh()
@@ -703,7 +780,10 @@ export class SessionRuntime {
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const p = this.chain.then(fn, fn)
+    const p = this.chain.then(() => {
+      if (this.removed) throw new ParrotError("not_found", `session ${this.id} does not exist`)
+      return fn()
+    })
     this.chain = p.catch(() => {})
     return p
   }

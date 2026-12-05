@@ -73,11 +73,11 @@ A prompt sent while no turn runs starts one. While a turn runs, `delivery` decid
 | `steer` | Joins the running turn, or fails with `unimplemented` |
 | `interrupt` | Interrupts the turn and runs next |
 
-The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent.
+The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent. A prompt, a steer or a setting changes the session only after the CLI has taken it. A refused one doesn't show.
 
 ## Requests
 
-When the agent asks a person something, the turn waits and the session's state is `waiting`. A request is an approval with choices, questions with options, a prompt for free input, or a sign-in. `Requests.answer` answers it. The service takes the first answer, and a later one fails with `aborted`. An interrupt, or the end of the turn, cancels the requests left open.
+When the agent asks a person something, the turn waits and the session's state is `waiting`. A request is an approval with choices, questions with options, a prompt for free input, or a sign-in. `Requests.answer` answers it. The service takes answers one at a time. The first one the CLI accepts closes the request, and a later one fails with `aborted`. An answer the CLI refuses fails with `failed_precondition`, and the request can be answered again. A session keeps its most recent closed requests. A watcher behind a dropped one starts over with `reset`. An interrupt, or the end of the turn, cancels the requests left open.
 
 ## Records and attaching
 

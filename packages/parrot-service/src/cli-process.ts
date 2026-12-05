@@ -70,9 +70,12 @@ export class CliProcess {
     return !this.done
   }
 
-  write(line: string) {
-    if (this.done || this.child.stdin?.destroyed) return
-    this.child.stdin!.write(`${line}\n`)
+  /** Writes a line, and says whether the CLI could take it: a CLI that has ended or is ending cannot. */
+  write(line: string): boolean {
+    if (this.done || !this.child.stdin || this.child.stdin.destroyed || this.child.stdin.writableEnded)
+      return false
+    this.child.stdin.write(`${line}\n`)
+    return true
   }
 
   /**

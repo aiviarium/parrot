@@ -1,7 +1,8 @@
 // The store on disk: one SQLite database, values in the interface's own encoding. Writes made in one tick
 // go to the database in one transaction at the end of it, and only the last write of a row counts, so text
 // streaming in costs one write per chunk of the CLI's output, not one per delta. Values are encoded when the
-// tick's writes are made, as they are at that moment.
+// tick's writes are made, as they are at that moment. Writes stay queued until their transaction commits:
+// one that fails, such as for a database another process holds locked, is reported and tried again.
 import { Database } from "bun:sqlite"
 import { chmodSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
@@ -21,19 +22,35 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 `
 
+export interface SqliteOptions {
+  /** How long a write waits for a lock another connection holds. */
+  busyTimeoutMs?: number
+  /** How long after a failed write the next try is made. */
+  retryMs?: number
+  /** Hears of a write that failed, which is tried again. */
+  onError?: (error: Error) => void
+}
+
 export class SqliteStore implements Store {
   private readonly db: Database
   /** Writes waiting for the end of the tick, by the row they write, in the order they were last made. */
   private readonly pending = new Map<string, () => void>()
   private scheduled = false
+  private retry: ReturnType<typeof setTimeout> | undefined
+  private closed = false
 
-  constructor(path: string) {
+  constructor(
+    path: string,
+    private readonly options: SqliteOptions = {},
+  ) {
     if (path !== ":memory:") {
       // The database holds prompts and code: only the account that runs the service reads it.
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
       this.db = new Database(path, { create: true })
       chmodSync(path, 0o600)
     } else this.db = new Database(path)
+    // Another connection, such as a backup, holds the lock for a moment: wait for it instead of failing.
+    this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(options.busyTimeoutMs ?? 5_000)};`)
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
     this.db.exec(SCHEMA)
   }
@@ -112,18 +129,24 @@ export class SqliteStore implements Store {
   }
 
   close() {
-    this.flush()
-    this.db.close()
+    this.closed = true
+    clearTimeout(this.retry)
+    try {
+      this.flush()
+    } finally {
+      this.db.close()
+    }
   }
 
-  /** Writes what the current tick queued, in one transaction. */
+  /** Writes what is queued, in one transaction. A transaction that fails leaves everything queued. */
   flush() {
     if (!this.pending.size) return
     const batch = [...this.pending.values()]
-    this.pending.clear()
     this.db.transaction(() => {
       for (const w of batch) w()
     })()
+    // Only a committed transaction forgets its writes.
+    this.pending.clear()
   }
 
   private write(key: string, w: () => void) {
@@ -135,7 +158,22 @@ export class SqliteStore implements Store {
     this.scheduled = true
     queueMicrotask(() => {
       this.scheduled = false
-      this.flush()
+      this.tryFlush()
     })
+  }
+
+  /** Flushes where nobody is waiting for the result: a failure is reported and tried again later. */
+  private tryFlush() {
+    try {
+      this.flush()
+    } catch (e) {
+      this.options.onError?.(e instanceof Error ? e : new Error(String(e)))
+      if (this.closed || this.retry) return
+      this.retry = setTimeout(() => {
+        this.retry = undefined
+        this.tryFlush()
+      }, this.options.retryMs ?? 1_000)
+      this.retry.unref?.()
+    }
   }
 }

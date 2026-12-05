@@ -155,6 +155,21 @@ describe("the Claude Code provider", () => {
     expect(m.session).toMatchObject({ live: true, mode: "plan", effort: "high" })
   })
 
+  test("a prompt queued behind an effort change reaches the CLI that starts again, not the one that ends", async () => {
+    const { runtime, cwd } = claude()
+    const s = await runtime.start({ provider: "claude", cwd, effort: "low" }, "")
+    const m = watch(runtime, s.id)
+    await runtime.prompt({ session: s.id, prompt: { text: "[[hold]]" } })
+    await m.until((x) => x.session?.state === "running", "the first turn")
+    await runtime.prompt({ session: s.id, prompt: { text: "[[args]]" }, delivery: "queue" })
+    // The effort is a flag, so it waits for the end of the turn, and then the CLI starts again.
+    await runtime.configure({ session: s.id, effort: "high" })
+    await runtime.prompt({ session: s.id, prompt: { text: "go on" }, delivery: "steer" })
+    await m.until(idleAfter(2), "the queued turn")
+    expect(text(m).at(-1)).toContain("--effort high")
+    expect(m.turnList().map((t) => t.status)).toEqual(["completed", "completed"])
+  })
+
   test("a stopped session resumes with its history in the CLI", async () => {
     const { runtime, cwd } = claude()
     const s = await runtime.start({ provider: "claude", cwd, prompt: { text: "remember tea" } }, "")
