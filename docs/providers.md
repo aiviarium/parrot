@@ -74,7 +74,7 @@ A subscription is for the person it belongs to, so the service records who signe
 | The same | A credential of an unknown kind, on a provider that signs in | Handled as an account, like the rows above |
 | `Providers.signIn` | An account of another person | `failed_precondition` until they sign out, or the input has `replace` |
 
-A provider with no sign-in through the service has an owner of no kind. A call with no principal, such as over a pipe with `parrot serve --stdio`, is the host's own and is never held to an owner. A sign-out needs `manage` and clears the owner, whoever it was. Several people on one host who each want a subscription need a service of their own for each, which runs as their own user: the service doesn't do that yet. Until then, they share an API key.
+When the CLI's own status names the account, as Claude Code's does, the owner is bound to a digest of that identity. A person who signs the CLI in again as another account outside the service leaves it ownerless, and a manager then signs in through the service. A status without an account leaves the owner as it was. A provider with no sign-in through the service has an owner of no kind. A call with no principal, such as over a pipe with `parrot serve --stdio`, is the host's own and is never held to an owner. A sign-out needs `manage` and clears the owner, whoever it was. Several people on one host who each want a subscription need a service of their own for each, which runs as their own user: the service doesn't do that yet. Until then, they share an API key.
 
 ### API keys
 

@@ -7,12 +7,22 @@
 // is signed in, unless FAKE_CLAUDE_SIGNED_OUT is set. With FAKE_CLAUDE_STATE, a file, it is signed in while
 // the file exists: `auth login` prints a page to open, waits for the code on stdin (`fake-code`) and
 // creates the file, and `auth logout` removes it.
-import { existsSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createInterface } from "node:readline"
 
 const args = process.argv.slice(2)
 const state = process.env.FAKE_CLAUDE_STATE
 // Like the real CLI, a key in the environment counts as signed in, and the status says so.
+// The account the sign-in was made as: the state file holds the email `auth login` was told by FAKE_CLAUDE_LOGIN_AS,
+// as the real status prints the email and organisation of the account.
+const identity = () => {
+  try {
+    const email = readFileSync(state, "utf8").trim()
+    return email.includes("@") ? { email, orgId: "org-fake" } : {}
+  } catch {
+    return {}
+  }
+}
 const signedIn = () =>
   process.env.ANTHROPIC_API_KEY || (state ? existsSync(state) : !process.env.FAKE_CLAUDE_SIGNED_OUT)
 if (args.includes("--version")) process.stdout.write("2.1.325 (Claude Code, fake)\n")
@@ -20,7 +30,7 @@ else if (args[0] === "auth" && args[1] === "status" && process.env.FAKE_CLAUDE_S
   process.stdout.write("something went wrong\n")
 else if (args[0] === "auth" && args[1] === "status")
   process.stdout.write(
-    `${JSON.stringify({ loggedIn: !!signedIn(), authMethod: process.env.ANTHROPIC_API_KEY ? "api_key" : "fake" })}\n`,
+    `${JSON.stringify({ loggedIn: !!signedIn(), authMethod: process.env.ANTHROPIC_API_KEY ? "api_key" : "fake", ...identity() })}\n`,
   )
 else if (args[0] === "auth" && args[1] === "logout") {
   if (state) rmSync(state, { force: true })
@@ -39,7 +49,7 @@ else if (args[0] === "auth" && args[1] === "logout") {
     process.stderr.write(`\nLogin failed: invalid code ${line?.trim()}\n`)
     process.exit(1)
   }
-  if (state) writeFileSync(state, "signed in\n")
+  if (state) writeFileSync(state, `${process.env.FAKE_CLAUDE_LOGIN_AS ?? "signed in"}\n`)
   process.stdout.write("\nLogin successful\n")
   process.exit(0)
 } else if (args.includes("-p")) await import("./stream-json.mjs")

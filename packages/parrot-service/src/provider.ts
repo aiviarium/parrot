@@ -73,6 +73,11 @@ export interface Provider {
   signIn?(flow: SignInFlow, signal: AbortSignal, method?: string): Promise<void>
   /** Signs the CLI out. Only with signIn. */
   signOut?(): Promise<void>
+  /**
+   * A digest of the account identity the CLI's own status command reports, such as its email and organisation,
+   * or undefined when it reports none. Never a credential: only what the official status prints.
+   */
+  identity?(): Promise<string | undefined>
   /** Forgets what info() knew, so the next call finds out again, such as after a sign-in. */
   refresh?(): void
   /** The sessions the CLI recorded, the most recently changed first. Only with the attach feature. */

@@ -25,6 +25,7 @@ These are what CI runs:
 ```bash
 bun install --frozen-lockfile
 bun run check            # Biome
+bun run check:credentials  # no code reads a CLI's credential files or token variables
 bun run typecheck
 bun run generate:check
 bun run test
@@ -60,7 +61,7 @@ Clone with `--recurse-submodules`, or run `git submodule update --init`, before 
 Parrot drives agent CLIs on people's own provider accounts, and a banned account is the worst thing it can cause. What each provider allows is in the [provider policy](https://github.com/aiviarium/specs/blob/main/parrot/spec/providers/policy.heron.md), and these rules bind every change:
 
 - **Official clients only.** Run each provider's own CLI as published. Never extract, copy, proxy or reuse its subscription tokens, and never offer a sign-in of our own. The service itself calls a provider with API keys only.
-- **The CLI owns sign-in.** Run its login with the person present. Never ask for a password or a cookie, and never read a CLI's credential files or token variables: ask the CLI's own status command.
+- **The CLI owns sign-in.** Run its login with the person present. Never ask for a password or a cookie, and never read a CLI's credential files or token variables: ask the CLI's own status command. `bun run check:credentials` fails a read of one, and an exception goes in its allowlist with the reason.
 - **One person, one account.** A subscription sign-in belongs to the person who made it. A shared host runs on API keys.
 - **No limit evasion.** Never switch accounts by ourselves when a limit is reached. Cap the sessions on one account, and back off between retries.
 - **Automation uses API keys** unless a subscription's owner chose it on the record, where the provider's terms allow it.

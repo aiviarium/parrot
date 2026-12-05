@@ -69,7 +69,7 @@ An attached session follows its transcript while no CLI of the service runs it, 
 | `error` | The status gives no answer |
 | `ready` | The status says `loggedIn: true` |
 
-The CLI's own status decides. A key in the environment counts when the CLI counts it, and the status then names it as the credential, so the provider reports `apiKey`. The provider doesn't check a key against Anthropic: that is left to the CLI, and a key it rejects fails the first turn. The provider asks again after five minutes, and after a sign-in or sign-out. It reads only `loggedIn` and the kind of credential from the status, never the account's details.
+The CLI's own status decides. A key in the environment counts when the CLI counts it, and the status then names it as the credential, so the provider reports `apiKey`. The provider doesn't check a key against Anthropic: that is left to the CLI, and a key it rejects fails the first turn. The provider asks again after five minutes, and after a sign-in or sign-out. It reads `loggedIn` and the kind of credential from the status, and the account's `email` and `orgId` only to make a digest that tells accounts apart. Only the digest is kept, never the email. Credential files stay unread, and the status is asked at most every 15 seconds.
 
 ## Attachments
 

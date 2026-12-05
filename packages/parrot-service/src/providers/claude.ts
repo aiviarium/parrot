@@ -1,6 +1,7 @@
 // Claude Code, in its programmatic mode: `claude -p` speaking stream-json on standard input and output, with
 // permission prompts sent to us as control requests (`--permission-prompt-tool stdio`). Sessions started
 // elsewhere are read from the CLI's transcripts under `~/.claude/projects`, or `$CLAUDE_CONFIG_DIR`.
+import { createHash } from "node:crypto"
 import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
@@ -35,6 +36,8 @@ export interface ClaudeOptions {
 
 /** How long what the CLI said about itself is trusted before it is asked again. */
 const PROBE_TTL_MS = 5 * 60_000
+/** How long the identity of the account is kept: every prompt asks, and a sign-in outside the service shows within it. */
+const IDENTITY_TTL_MS = 15_000
 /** How soon a probe that found the CLI not ready looks again: an apply may have just installed or signed it in. */
 const NOT_READY_PROBE_TTL_MS = 10_000
 /** How long the CLI may take to answer `initialize` after it starts. */
@@ -103,6 +106,7 @@ export class ClaudeProvider implements Provider {
   private offer: { models?: Choice[]; commands?: Command[] } = {}
   private readonly command: string[]
   readonly configDir: string
+  private identified: { at: number; digest: string | undefined } | undefined
 
   constructor(private readonly o: ClaudeOptions = {}) {
     this.command = o.command ?? ["claude"]
@@ -132,6 +136,7 @@ export class ClaudeProvider implements Provider {
   /** Forgets what the last probe found, so the next listing looks again. */
   refresh() {
     this.probed = undefined
+    this.identified = undefined
   }
 
   async info(): Promise<ProviderInfo> {
@@ -207,6 +212,25 @@ export class ClaudeProvider implements Provider {
       return { ...info, status: "error", detail: `${this.command[0]} auth status gave no answer` }
     info.credential = auth.authMethod === "api_key" ? "apiKey" : "account"
     return info
+  }
+
+  /**
+   * A digest of the account that `claude auth status --json` names, its organisation and email. Only what the
+   * official status prints is read, never a credential, and only the digest is kept. Asked at most every 15
+   * seconds, since every prompt asks.
+   */
+  async identity(): Promise<string | undefined> {
+    if (this.identified && Date.now() - this.identified.at < IDENTITY_TTL_MS) return this.identified.digest
+    const a = await probe([...this.command, "auth", "status", "--json"], this.env())
+    let digest: string | undefined
+    if ("stdout" in a)
+      try {
+        const { email, orgId } = JSON.parse(a.stdout) as { email?: unknown; orgId?: unknown }
+        const parts = [orgId, email].map((x) => (typeof x === "string" ? x.trim().toLowerCase() : ""))
+        if (parts.some(Boolean)) digest = createHash("sha256").update(parts.join("\n")).digest("hex")
+      } catch {}
+    this.identified = { at: Date.now(), digest }
+    return digest
   }
 
   /**

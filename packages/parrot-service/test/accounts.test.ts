@@ -1,15 +1,19 @@
 // One person, one account: the service records who signed in to the subscription a CLI runs on, and only that
 // person runs sessions on it. An API key is shared by everyone with use.
+
+import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { AgentsClient, type SignInEvent } from "@aiviarium/parrot-api"
 import { MetaKeys, memPair, Session, type SparrowError } from "@aiviarium/sparrow"
+import { ClaudeProvider } from "../src/providers/claude"
 import { FAKE_SIGN_IN } from "../src/providers/fake"
 import type { Runtime } from "../src/runtime"
 import { serveConn } from "../src/serve"
 import { SqliteStore } from "../src/sqlite"
 import { MemoryStore } from "../src/store"
-import { folder, setup } from "./helpers"
+import { folder, runtimeWith, setup } from "./helpers"
 
 const ALICE = "user:alice"
 const BOB = "user:bob"
@@ -285,5 +289,106 @@ describe("over Sparrow", () => {
     )
     expect(await status(bob.call("Sessions.resume", s.id))).toBe("permission_denied")
     await node.close()
+  })
+})
+
+describe("the account the CLI says it is signed in to", () => {
+  const FAKE_CLAUDE = join(import.meta.dir, "../../parrot-agents/fake/claude/fake-claude.mjs")
+
+  function claude() {
+    const state = join(folder(), "signed-in")
+    const provider = new ClaudeProvider({
+      command: [process.execPath, FAKE_CLAUDE],
+      configDir: folder(),
+      env: {
+        FAKE_CLAUDE_HOME: folder(),
+        FAKE_CLAUDE_STATE: state,
+        FAKE_CLAUDE_LOGIN_AS: "alice@example.com",
+      },
+    })
+    const store = new MemoryStore()
+    const { runtime, cwd } = runtimeWith([provider], store)
+    return { runtime, cwd, provider, state, store }
+  }
+
+  async function signInAs(runtime: Runtime, principal: string) {
+    for await (const e of runtime.signIn(
+      { provider: "claude", method: "account" },
+      new AbortController().signal,
+      principal,
+    ))
+      if (e.variant === "step" && e.value.expectsCode)
+        await runtime.answerSignIn({ provider: "claude", step: e.value.id, code: "fake-code" })
+  }
+
+  const owner = async (runtime: Runtime) => (await runtime.listProviders())[0]!.owner
+
+  test("the owner is bound to a digest of what the status reports, never to the email", async () => {
+    const { runtime, store } = claude()
+    await signInAs(runtime, ALICE)
+    expect(await owner(runtime)).toBe(ALICE)
+    const [record] = store.accounts()
+    expect(record!.identity).toMatch(/^[0-9a-f]{64}$/)
+    expect(record!.identity).not.toContain("example")
+  })
+
+  test("a sign-in again outside the service as another account leaves the account nobody's", async () => {
+    const { runtime, cwd, provider, state } = claude()
+    await signInAs(runtime, ALICE)
+    await runtime.start({ provider: "claude", cwd }, ALICE)
+    writeFileSync(state, "bob@example.com\n")
+    // The identity is asked again after a few seconds; a refresh stands for that.
+    provider.refresh()
+    expect(await owner(runtime)).toBeUndefined()
+    const e = await runtime.start({ provider: "claude", cwd }, ALICE).catch((x: Error) => x)
+    expect(e).toMatchObject({ code: "permission_denied" })
+    expect((e as Error).message).toContain("signed in to again outside it")
+    expect(await code(runtime.start({ provider: "claude", cwd }, BOB))).toBe("permission_denied")
+    // A manager signs in through the service, with no replace to ask for: nobody owned the account.
+    await signInAs(runtime, BOB)
+    expect(await owner(runtime)).toBe(BOB)
+  })
+
+  test("a sign-in again as the same account keeps the owner", async () => {
+    const { runtime, cwd, provider, state } = claude()
+    await signInAs(runtime, ALICE)
+    writeFileSync(state, "Alice@Example.com\n")
+    provider.refresh()
+    expect(await owner(runtime)).toBe(ALICE)
+    await runtime.start({ provider: "claude", cwd }, ALICE)
+  })
+
+  test("a CLI that names no account is held to its owner as before", async () => {
+    const { runtime, provider, state } = claude()
+    await signInAs(runtime, ALICE)
+    writeFileSync(state, "signed in\n")
+    provider.refresh()
+    expect(await owner(runtime)).toBe(ALICE)
+  })
+})
+
+describe("the identity in the database", () => {
+  test("is kept, and a database from before the column gets it", () => {
+    const path = join(folder(), "parrot.db")
+    const old = new Database(path)
+    old.exec(
+      "CREATE TABLE accounts (provider TEXT PRIMARY KEY, principal TEXT NOT NULL, since INTEGER NOT NULL)",
+    )
+    old.run("INSERT INTO accounts VALUES ('fake', 'user:alice', 1700000000000)")
+    old.close()
+    const store = new SqliteStore(path)
+    expect(store.accounts()).toEqual([
+      { provider: "fake", principal: ALICE, since: new Date(1_700_000_000_000) },
+    ])
+    store.putAccount({
+      provider: "claude",
+      principal: BOB,
+      since: new Date(1_700_000_001_000),
+      identity: "ab12",
+    })
+    store.close()
+    const again = new SqliteStore(path)
+    expect(again.accounts().find((a) => a.provider === "claude")).toMatchObject({ identity: "ab12" })
+    again.close()
   })
 })

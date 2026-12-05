@@ -81,6 +81,7 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
       - run: bun run check
+      - run: bun run check:credentials
       - run: bun run typecheck
       - run: bun run generate:check
       - run: bun run test
