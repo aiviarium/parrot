@@ -55,6 +55,20 @@ Clone with `--recurse-submodules`, or run `git submodule update --init`, before 
 - Inside version 1 the interface only grows: optional fields at the end of a struct, enum values, union variants, types and methods. Anything else is a new major version, a new interface beside the old one.
 - A release of `@aiviarium/parrot-api` follows semver and has a `CHANGELOG.md` entry. A release that adds to the interface is a minor one, and clients keep working without updating.
 
+## Provider safety
+
+Parrot drives agent CLIs on people's own provider accounts, and a banned account is the worst thing it can cause. What each provider allows is in the [provider policy](https://github.com/aiviarium/specs/blob/main/parrot/spec/providers/policy.heron.md), and these rules bind every change:
+
+- **Official clients only.** Run each provider's own CLI as published. Never extract, copy, proxy or reuse its subscription tokens, and never offer a sign-in of our own. The service itself calls a provider with API keys only.
+- **The CLI owns sign-in.** Run its login with the person present. Never ask for a password or a cookie, and never read a CLI's credential files or token variables: ask the CLI's own status command.
+- **One person, one account.** A subscription sign-in belongs to the person who made it. A shared host runs on API keys.
+- **No limit evasion.** Never switch accounts by ourselves when a limit is reached. Cap the sessions on one account, and back off between retries.
+- **Automation uses API keys** unless a subscription's owner chose it on the record, where the provider's terms allow it.
+- **Honest identity.** No spoofed user agent, client id or header.
+- **Tolerate protocol changes.** Pin no CLI version, detect the version, and degrade in words.
+
+Adding a provider means adding its row to the policy and having it reviewed, and so does a change to what a provider's terms allow.
+
 ## Conventions
 
 - Write a short, specific commit subject, and add a body only when it explains something the diff does not.
