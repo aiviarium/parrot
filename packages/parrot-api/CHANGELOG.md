@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0
+
+- Unattended work. `StartInput.unattended`, optional, marks a session that no person watches. It runs on an API key: with the CLI signed in to an account, the start fails with `failed_precondition` unless `StartInput.accountChosen` is set, which only the account's owner can do and only where `Provider.automation`, optional, says `accountWithConsent`. `Session.unattended` and `Session.accountChosenBy`, optional, record it. Type `Automation`.
+- Turns at once on one account. `Session.waiting`, optional, says that a prompt waits for a free turn on the provider's account, which the service caps and starts as turns end.
+- Nothing of 1.6.0 changed.
+
 ## 1.6.0
 
 - One person, one account. `Provider.owner`, optional, is the principal who signed in to the account a CLI is signed in with. Only that principal can start, prompt, resume or promote on the account: anyone else gets `permission_denied`, and an API key stays shared by everyone with `use`. `SignInInput.replace`, optional, signs in over the account of another person, which fails with `failed_precondition` without it.

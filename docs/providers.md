@@ -101,6 +101,23 @@ A CLI that signs in to several things lists its ways in `signInMethods` of the p
 
 A provider that has no sign-in through the service answers `failed_precondition`; its CLI is signed in to by itself, as the account the service runs as.
 
+## Unattended sessions
+
+A schedule, a webhook or orchestration starts sessions that nobody watches, and sets `StartInput.unattended` for them. It runs on an API key. When the CLI is signed in to a subscription, the start fails with `failed_precondition` unless the caller also sets `accountChosen`. Only the account's owner can choose that, and only where `Provider.automation` allows it:
+
+| `Provider.automation` | Providers | An unattended session on a subscription |
+| --- | --- | --- |
+| `apiKey`, or absent | Claude Code, Pi, opencode and the rest | Never, because the terms keep automation to API keys |
+| `accountWithConsent` | Codex | When its owner chooses it, for work of their own |
+
+The session records the choice in `Session.accountChosenBy`, which is empty for the host's own call. An unattended session that began on an API key doesn't move to a subscription that someone signs in to later: its queue pauses and a prompt fails with `failed_precondition`.
+
+## Turns at once
+
+Each provider's account has rate limits that every session shares. The service runs at most four turns at once on one provider, and the rest wait in line, first come first served. A session whose prompt waits shows `waiting`. The prompt starts when a turn ends, and a session that stops or pauses leaves the line. `Sessions.promote` at the limit fails with `resource_exhausted` and leaves the prompt queued.
+
+Set another number with `parrot serve --max-turns N` or `PARROT_MAX_TURNS`. The service never retries a failed turn by itself. A limit that a CLI reports changes nothing but that turn's error, and never makes the service switch accounts, sign in or sign out.
+
 ## Plans of a subscription
 
 A plan of a subscription, such as Claude's or ChatGPT's, is for the provider's own clients. Parrot runs Claude Code and Codex, which are those clients, on their own sign-ins. It runs Pi and opencode, which are not, on API keys and OpenRouter accounts only.

@@ -27,6 +27,7 @@ import type {
   Usage,
   Workspace,
 } from "@aiviarium/parrot-api"
+import type { Capacity, Waiter } from "./capacity"
 import { Channel } from "./channel"
 import { ParrotError } from "./errors"
 import { newId } from "./ids"
@@ -43,6 +44,8 @@ export const REQUESTS_KEPT = 32
 
 export interface SessionContext {
   provider: Provider
+  /** How many turns run at once on the provider's account. */
+  capacity: Capacity
   store: Store
   now(): Date
   log(message: string): void
@@ -62,7 +65,7 @@ type Tombstone = { removed: string; seq: number }
 type Entry = Item | Tombstone
 const isItem = (e: Entry | undefined): e is Item => !!e && "body" in e
 
-export class SessionRuntime {
+export class SessionRuntime implements Waiter {
   private entries: Map<string, Entry> | undefined
   private turns: Map<string, { turn: Turn; seq: number }> | undefined
   private current: Turn | undefined
@@ -78,6 +81,8 @@ export class SessionRuntime {
   private lost = false
   /** The session was removed: nothing it still has in flight may write it back or announce it. */
   private removed = false
+  /** The session holds one of the account's turns: it began a turn the service cap counts. */
+  private held = false
   /** The highest sequence number of a request that was pruned, which a watcher behind it cannot be sent. */
   private prunedSeq = 0
   private readonly watchers = new Set<Channel<Event>>()
@@ -132,6 +137,13 @@ export class SessionRuntime {
           this.info.queuePaused = false
           this.refresh()
           await this.startNext()
+          return { item: id, delivered: "queued" }
+        }
+        if (!this.takeTurn()) {
+          // The account runs as many turns as it may: the prompt waits for one, in line with the others.
+          this.putItem(id, body("queued"), { source: "runtime", turn: null })
+          this.enqueue(id, payload, false)
+          this.refresh()
           return { item: id, delivered: "queued" }
         }
         const turn = this.beginTurn(id)
@@ -244,6 +256,8 @@ export class SessionRuntime {
   private async end() {
     // What waits is for a person to send on, not for a CLI that was stopped to start again by itself.
     if (this.queue.length) this.info.queuePaused = true
+    this.held = false
+    this.ctx.capacity.forget(this.info.provider, this)
     if (this.follow) this.stopFollowing()
     // A CLI still starting is dropped as soon as it is up.
     this.run++
@@ -336,6 +350,14 @@ export class SessionRuntime {
     return this.serial(async () => {
       const q = this.queuedOf(item)
       if (!this.current) {
+        if (!this.takeTurn()) {
+          const { running } = this.ctx.capacity.state(this.info.provider)
+          this.refresh()
+          throw new ParrotError(
+            "resource_exhausted",
+            `${running} turns already run on this account: the prompt stays queued and starts when one ends`,
+          )
+        }
         const { turn, error } = await this.startQueued(q)
         if (error) throw error
         return { item, delivered: "started", turn }
@@ -648,6 +670,7 @@ export class SessionRuntime {
     }
     this.current = undefined
     delete this.info.turn
+    this.giveBack()
     this.putTurn(turn)
     for (const r of this.requests.values())
       if (r.request.status === "open" && r.request.turn === turn.id) this.closeRequest(r.request.id)
@@ -662,11 +685,47 @@ export class SessionRuntime {
       )
   }
 
+  /** Takes one of the account's turns, or goes to the end of the line for one. */
+  private takeTurn(): boolean {
+    if (this.held) return true
+    if (this.ctx.capacity.take(this.info.provider, this)) {
+      this.held = true
+      if (this.info.waiting) {
+        delete this.info.waiting
+        this.refresh()
+      }
+      return true
+    }
+    // The caller puts the prompt in the queue and refreshes, which is what the line is for.
+    this.info.waiting = true
+    return false
+  }
+
+  /** Gives the account's turn back, so that the session that waited longest starts. */
+  private giveBack() {
+    if (!this.held) return
+    this.held = false
+    this.ctx.capacity.release(this.info.provider, this)
+  }
+
+  /** Called by the account when a turn is free: starts the next queued prompt and says whether it took the turn. */
+  startWaiting(): Promise<boolean> {
+    return this.serial(async () => {
+      if (this.removed || this.current || this.info.queuePaused || !this.queue.length) return false
+      await this.startNext()
+      return this.held
+    })
+  }
+
   /** Starts the first queued prompt, and returns why it did not start, which the session shows as well. */
   private async startNext(): Promise<unknown> {
     if (this.current || this.info.queuePaused) return
     const next = this.queue[0]
     if (!next) return
+    if (!this.takeTurn()) {
+      this.refresh()
+      return
+    }
     return (await this.startQueued(next)).error
   }
 
@@ -904,6 +963,10 @@ export class SessionRuntime {
     info.queued = this.queue.length
     info.queue = this.queue.map((q) => q.item)
     if (!info.queued) info.queuePaused = false
+    if (info.waiting && (!info.queued || info.queuePaused)) {
+      delete info.waiting
+      this.ctx.capacity.forget(info.provider, this)
+    }
     info.requests = [...this.requests.values()].filter((r) => r.request.status === "open").length
     info.live = !!this.binding
     info.following = !!this.follow
@@ -976,6 +1039,7 @@ export class SessionRuntime {
     this.info.queued = this.queue.length
     this.info.queue = this.queue.map((q) => q.item)
     this.info.queuePaused = this.queue.length > 0
+    delete this.info.waiting
     this.info.requests = 0
     delete this.info.turn
     this.info.state = "stopped"

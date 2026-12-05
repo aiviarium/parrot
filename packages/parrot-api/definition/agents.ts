@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.6.0"
+export const VERSION = "1.7.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -82,6 +82,13 @@ export function agents(): Builder {
     E(368, "account", "A person's account, which they signed in to on a page."),
     E(369, "apiKey", "An API key that was entered through a sign-in with the apiKey method."),
   )
+  const automation = b.enum(
+    167,
+    "Automation",
+    "What a provider's terms allow for work that no person watches. Readers treat values they don't know as apiKey.",
+    E(370, "apiKey", "Only API keys: its terms don't give a subscription to automation."),
+    E(371, "accountWithConsent", "A subscription, when its owner chose that for work of their own."),
+  )
   const provider = b.struct(
     69,
     "Provider",
@@ -117,6 +124,11 @@ export function agents(): Builder {
       "owner",
       T.string,
       "The principal who signed in to the account the CLI is signed in with, when credential is account and the service recorded the sign-in. Only that principal can run sessions on the account; anyone else gets permission_denied. Absent for an API key, which everyone with use shares, and for an account that was signed in to outside the service.",
+    ),
+    O(
+      "automation",
+      automation,
+      "What the provider's terms allow for unattended sessions on an account. Absent means apiKey. A client shows it before it asks an owner to run unattended on a subscription.",
     ),
   )
 
@@ -204,6 +216,17 @@ export function agents(): Builder {
       list(T.string),
       "The user items of the queued prompts, in the order they run: the first runs next.",
     ),
+    O("unattended", T.bool, "No person watches it: it was started with StartInput.unattended."),
+    O(
+      "accountChosenBy",
+      T.string,
+      "On an unattended session that runs on a subscription: the principal who chose that, which is empty for the host's own call. Absent when it runs on an API key.",
+    ),
+    O(
+      "waiting",
+      T.bool,
+      "A prompt waits for a free turn on the provider's account: the service runs only so many turns at once on one account, and starts the rest as turns end.",
+    ),
   )
   const sessionQuery = b.struct(
     86,
@@ -266,6 +289,16 @@ export function agents(): Builder {
       "options",
       map(T.string),
       "Settings of the provider's own, by name. A provider ignores names it doesn't know.",
+    ),
+    O(
+      "unattended",
+      T.bool,
+      "No person watches the session, as with a schedule, a webhook or orchestration. It runs on an API key. When the CLI is signed in to an account, the start fails with failed_precondition unless accountChosen is set.",
+    ),
+    O(
+      "accountChosen",
+      T.bool,
+      "With unattended: the caller chooses to run on the subscription the CLI is signed in to. Allowed only for the account's owner, and only where Provider.automation is accountWithConsent. The choice is recorded in Session.accountChosenBy.",
     ),
   )
   const promptInput = b.struct(
@@ -930,14 +963,14 @@ export function agents(): Builder {
       "start",
       startInput,
       session,
-      "Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist, permission_denied when the CLI is signed in to the account of another person.",
+      "Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist, permission_denied when the CLI is signed in to the account of another person, failed_precondition when the session is unattended and runs on a subscription that its owner didn't choose for it.",
     )
     .method(
       13,
       "prompt",
       promptInput,
       promptResult,
-      "Sends a prompt. A stopped session starts again first, resuming where the provider can. permission_denied when the CLI is signed in to the account of another person.",
+      "Sends a prompt. A stopped session starts again first, resuming where the provider can. A prompt that would start a turn while the provider's account already runs as many as it may is queued and starts when one ends, and the session says waiting. permission_denied when the CLI is signed in to the account of another person.",
     )
     .method(14, "interrupt", T.string, T.unit, "Interrupts the running turn and pauses the queue.")
     .method(
@@ -1024,7 +1057,7 @@ export function agents(): Builder {
       "promote",
       itemRef,
       promptResult,
-      "Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent, permission_denied when the CLI is signed in to the account of another person.",
+      "Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent, resource_exhausted when the provider's account already runs as many turns as it may, permission_denied when the CLI is signed in to the account of another person.",
     )
 
   b.service(2, "Requests", "What agents ask people.")

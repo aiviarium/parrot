@@ -29,6 +29,7 @@ import type {
   WatchInput,
   Workspace,
 } from "@aiviarium/parrot-api"
+import { Capacity } from "./capacity"
 import { Channel } from "./channel"
 import { reap, recordProcesses } from "./cli-process"
 import { notFound, ParrotError } from "./errors"
@@ -48,6 +49,11 @@ export interface RuntimeOptions {
   workspace?: (path: string) => Promise<Workspace>
   /** How long a CLI a crash left behind has to end before it is killed. */
   reapGraceMs?: number
+  /**
+   * How many turns run at once on one provider's account: a number for every provider, or one for each provider
+   * by id, with `default` for the rest. DEFAULT_MAX_TURNS when it is not given. The rest wait in line.
+   */
+  maxTurns?: number | ({ default?: number } & Record<string, number>)
 }
 
 interface ListWatcher {
@@ -74,6 +80,7 @@ export class Runtime {
   private readonly owners = new Map<string, StoredAccount>()
   private readonly listWatchers = new Set<ListWatcher>()
   private readonly store: Store
+  private readonly capacity: Capacity
   private readonly now: () => Date
   private readonly log: (message: string) => void
   private readonly workspace: (path: string) => Promise<Workspace>
@@ -84,6 +91,12 @@ export class Runtime {
   constructor(o: RuntimeOptions) {
     this.providers = new Map(o.providers.map((p) => [p.id, p]))
     this.store = o.store
+    const caps = typeof o.maxTurns === "number" ? { default: o.maxTurns } : (o.maxTurns ?? {})
+    const { default: fallback, ...limits } = caps
+    for (const n of [fallback, ...Object.values(limits)])
+      if (n !== undefined && (!Number.isInteger(n) || n < 1))
+        throw new Error("maxTurns takes a whole number of at least 1")
+    this.capacity = new Capacity(fallback, limits)
     this.now = o.now ?? (() => new Date())
     this.log = o.log ?? (() => {})
     this.workspace = o.workspace ?? workspaceOf
@@ -169,11 +182,65 @@ export class Runtime {
     )
   }
 
+  /**
+   * What an unattended session may run on: an API key. On a subscription it takes the owner's explicit choice,
+   * and a provider whose terms give a subscription to automation. Answers who made the choice, when one was made.
+   */
+  private mustBeUnattendedSafely(
+    provider: Provider,
+    info: ProviderInfo,
+    input: StartInput,
+    principal: string,
+  ): string | undefined {
+    if (!input.unattended) {
+      if (input.accountChosen)
+        throw new ParrotError(
+          "invalid_argument",
+          "accountChosen goes with unattended, which this start lacks",
+        )
+      return undefined
+    }
+    if (!this.isAccount(provider, info)) return undefined
+    if (!input.accountChosen)
+      throw new ParrotError(
+        "failed_precondition",
+        `${info.label} is signed in to a subscription, and unattended sessions run on API keys: set up an API key, or have the account's owner choose to run this one on the subscription where its terms allow that`,
+      )
+    if (info.automation !== "accountWithConsent")
+      throw new ParrotError(
+        "failed_precondition",
+        `The terms of ${info.label}'s provider don't give a subscription to unattended work: use an API key`,
+      )
+    return principal
+  }
+
+  /**
+   * What a session may go on with: the account's owner runs it, and an unattended session that began on an API
+   * key does not move to a subscription that someone signed in to since.
+   */
+  private async mayRun(s: SessionRuntime, principal: string): Promise<void> {
+    const provider = this.provider(s.info.provider)
+    await this.mustOwn(provider, principal)
+    if (s.info.unattended && s.info.accountChosenBy === undefined) {
+      const info = await provider.info()
+      if (this.isAccount(provider, info))
+        throw new ParrotError(
+          "failed_precondition",
+          `This unattended session runs on API keys, and ${info.label} is now signed in to a subscription: set up an API key again, or start a new session with the owner's choice`,
+        )
+    }
+  }
+
   /** Records who finished a sign-in, or forgets the owner when the CLI no longer has an account. */
   private own(provider: Provider, info: ProviderInfo, principal: string) {
     // Prompts queued on the account of the last owner are not sent on the new owner's: the owner sends them on.
     const last = this.owners.get(provider.id)?.principal
     if (last && last !== principal) this.pauseQueues(provider.id)
+    // An unattended session that runs on API keys must not go on a subscription that appeared under it.
+    if (this.isAccount(provider, info))
+      for (const s of this.sessions.values())
+        if (s.info.provider === provider.id && s.info.unattended && s.info.accountChosenBy === undefined)
+          s.pauseQueue()
     if (info.status === "ready" && this.isAccount(provider, info) && principal) {
       const account = { provider: provider.id, principal, since: this.now() }
       this.owners.set(provider.id, account)
@@ -349,6 +416,7 @@ export class Runtime {
         `${info.label} is ${info.status}${info.detail ? `: ${info.detail}` : ""}`,
       )
     await this.mustOwn(provider, principal)
+    const chosenBy = this.mustBeUnattendedSafely(provider, info, input, principal)
     await mustBeFolder(input.cwd)
     // A first prompt the CLI cannot take fails the call before a session is made for it.
     if (input.prompt) acceptedBy(provider, input.prompt)
@@ -367,6 +435,8 @@ export class Runtime {
         createdAt: now,
         updatedAt: now,
         ...(principal ? { createdBy: principal } : {}),
+        ...(input.unattended ? { unattended: true } : {}),
+        ...(chosenBy !== undefined ? { accountChosenBy: chosenBy } : {}),
         ...(input.parent ? { parent: input.parent } : {}),
         queued: 0,
         queuePaused: false,
@@ -392,7 +462,7 @@ export class Runtime {
 
   async prompt(input: PromptInput, principal = ""): Promise<PromptResult> {
     const s = this.session(input.session)
-    await this.mustOwn(this.provider(s.info.provider), principal)
+    await this.mayRun(s, principal)
     return s.prompt(input.prompt, input.delivery ?? "auto")
   }
 
@@ -444,7 +514,7 @@ export class Runtime {
 
   async resume(id: string, principal = ""): Promise<Session> {
     const s = this.session(id)
-    await this.mustOwn(this.provider(s.info.provider), principal)
+    await this.mayRun(s, principal)
     return s.resume()
   }
 
@@ -458,7 +528,7 @@ export class Runtime {
 
   async promote(ref: ItemRef, principal = ""): Promise<PromptResult> {
     const s = this.session(ref.session)
-    await this.mustOwn(this.provider(s.info.provider), principal)
+    await this.mayRun(s, principal)
     return s.promote(ref.item)
   }
 
@@ -583,6 +653,7 @@ export class Runtime {
   private make(info: Session, provider: Provider): SessionRuntime {
     return new SessionRuntime(info, {
       provider,
+      capacity: this.capacity,
       store: this.store,
       now: this.now,
       log: this.log,

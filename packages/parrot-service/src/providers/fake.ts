@@ -52,6 +52,8 @@ export interface FakeOptions {
   signedOut?: boolean
   /** Lists two ways to sign in, an account and an API key, and tells which one the sign-in used. */
   keySignIn?: boolean
+  /** What its terms allow for unattended sessions on an account. apiKey by default. */
+  automation?: "apiKey" | "accountWithConsent"
 }
 
 /** The scripted sign-in: a page to open with a code to enter there, then a code to paste back. */
@@ -137,6 +139,7 @@ export class FakeProvider implements Provider {
           }
         : {}),
       ...(this.signedIn && this.options.keySignIn ? { credential: this.key ? "apiKey" : "account" } : {}),
+      ...(this.options.automation ? { automation: this.options.automation } : {}),
       version: "1.0.0",
       features: [...(this.options.features ?? ALL)],
       models: [

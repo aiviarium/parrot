@@ -142,6 +142,8 @@ export class CodexProvider implements Provider {
       modes: MODES,
       defaultMode: "default",
       commands: [],
+      // OpenAI lets a plan run background work of its owner's, who has to say so.
+      automation: "accountWithConsent",
     }
     const env = this.env()
     const v = await probe([...this.command, "--version"], env)
