@@ -68,7 +68,7 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.9.1",
+      version: "0.10.0",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
