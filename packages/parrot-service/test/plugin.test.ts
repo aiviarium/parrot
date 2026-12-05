@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import plugin, { migrate } from "../../../rookery-plugin/plugin"
 import { rookeryConfig } from "../src/rookery-config"
+import { VERSION } from "../src/version"
 
 const dir = join(import.meta.dir, "../../../rookery-plugin")
 const read = (f: string) => readFileSync(join(dir, f), "utf8")
@@ -64,11 +65,11 @@ describe("the Rookery plugin", () => {
     expect(agentsInterface.name).toBe("parrot.agents")
   })
 
-  test("its manifest names the definition, minor version, and the permission features need", () => {
+  test("its manifest names the definition, the repository version, and the permission features need", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.11.1",
+      version: VERSION,
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })

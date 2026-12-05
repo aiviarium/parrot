@@ -15,3 +15,4 @@ site/next-env.d.ts
 site/*.tsbuildinfo
 site/screens/
 .cache/
+dist/

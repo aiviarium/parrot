@@ -1,6 +1,6 @@
 {
   "name": "@aiviarium/parrot-api",
-  "version": "1.0.0",
+  "version": "0.0.0-dev",
   "description": "The parrot.agents Sparrow interface: its TypeScript types, its document and a typed client",
   "type": "module",
   "license": "MIT OR Apache-2.0",

@@ -1,6 +1,6 @@
 {
   "name": "@aiviarium/parrot-agents",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "Translators between agent CLI wire protocols and the parrot.agents model",
   "type": "module",
   "license": "MIT OR Apache-2.0",

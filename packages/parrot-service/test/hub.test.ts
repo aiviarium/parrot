@@ -10,6 +10,9 @@ import { DEADLINE_MS, folder, Model, within } from "./helpers"
 
 const SPARROW = process.env.PARROT_SPARROW
 const CLI = join(import.meta.dir, "../src/cli.ts")
+// With PARROT_SERVICE_BIN set to a compiled parrot binary, the service under test is that binary, not the source.
+const SERVICE_BIN = process.env.PARROT_SERVICE_BIN
+const SERVICE = SERVICE_BIN ? [SERVICE_BIN] : [process.execPath, CLI]
 const NODE = "parrot.test"
 // Made-up credentials for a hub that lives as long as this test.
 const ADMIN = "test-admin-token"
@@ -83,13 +86,10 @@ describe.skipIf(!SPARROW)("on the reference hub", () => {
     await run([...admin, "commit", doc])
 
     procs.push(
-      Bun.spawn(
-        [process.execPath, CLI, "serve", "--hub", url, "--node", NODE, "--memory", "--provider", "fake"],
-        {
-          env: { ...process.env, PARROT_HUB_CREDENTIAL: LINK },
-          stderr: "inherit",
-        },
-      ),
+      Bun.spawn([...SERVICE, "serve", "--hub", url, "--node", NODE, "--memory", "--provider", "fake"], {
+        env: { ...process.env, PARROT_HUB_CREDENTIAL: LINK },
+        stderr: "inherit",
+      }),
     )
   })
 
