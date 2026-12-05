@@ -174,7 +174,11 @@ describe("the Rookery plugin", () => {
     expect(combined).toContain("--ignore-scripts")
     expect(combined).toContain("state: absent")
     // Each CLI comes from its own installer: opencode's, Claude Code's and Codex's.
-    for (const url of ["https://opencode.ai/install", "https://claude.ai/install.sh", "https://chatgpt.com/codex/install.sh"])
+    for (const url of [
+      "https://opencode.ai/install",
+      "https://claude.ai/install.sh",
+      "https://chatgpt.com/codex/install.sh",
+    ])
       expect(agentsTasks).toContain(url)
     expect(combined).not.toContain("DISABLE_AUTOUPDATER")
     expect(combined).not.toContain("OPENCODE_DISABLE_AUTOUPDATE")
