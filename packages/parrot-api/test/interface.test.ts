@@ -2,7 +2,16 @@ import { describe, expect, test } from "bun:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { schema } from "@aiviarium/sparrow"
-import { AgentsClient, agentsDocument, agentsFacets, agentsHash, agentsInterface, type Caller } from "../src"
+import {
+  AgentsClient,
+  agentsDocument,
+  agentsFacets,
+  agentsHash,
+  agentsInterface,
+  agentsKnown,
+  type Caller,
+  findAgents,
+} from "../src"
 
 const iface = schema.decodeInterface(agentsDocument())
 
@@ -68,7 +77,99 @@ describe("agentsFacets", () => {
       { id: 17, name: "host.a", implements: new Uint8Array(33) },
       { id: 18, name: "notes", implements: null },
     ]
-    expect(agentsFacets({ facets }).map((f) => f.name)).toEqual(["host.a.parrot"])
+    expect(agentsFacets({ facets, annotations: {} }).map((f) => f.name)).toEqual(["host.a.parrot"])
+  })
+})
+
+describe("agentsKnown", () => {
+  test("lists the documents in interfaces/, each by the hash a facet's implements holds", () => {
+    const dir = join(import.meta.dir, "../interfaces")
+    const want = readdirSync(dir)
+      .filter((f) => f.startsWith(`${agentsInterface.name}@`))
+      .map((f) => {
+        const d = schema.decodeInterface(new Uint8Array(readFileSync(join(dir, f))))
+        return {
+          hash: Buffer.from(schema.interfaceHash(d)).toString("hex"),
+          name: d.name,
+          version: d.version,
+        }
+      })
+    const have = agentsKnown.map((k) => ({
+      hash: Buffer.from(k.hash).toString("hex"),
+      name: k.name,
+      version: k.version,
+    }))
+    expect(have.length).toBe(want.length)
+    expect(have).toEqual(expect.arrayContaining(want))
+    expect(have).toContainEqual({
+      hash: agentsInterface.hash,
+      name: agentsInterface.name,
+      version: agentsInterface.version,
+    })
+  })
+})
+
+describe("findAgents", () => {
+  const shipped = (version: string) => agentsKnown.find((k) => k.version === version)!.hash
+  const unknown = new Uint8Array(33).fill(7)
+  const facet = (id: number, implementsHash: Uint8Array | null) => ({
+    id,
+    name: `host.${id}.parrot`,
+    implements: implementsHash,
+  })
+  const schemaOf = (
+    facets: ReturnType<typeof facet>[],
+    annotated: [Uint8Array, [string, string]][] = [],
+  ) => ({
+    facets,
+    annotations: annotated.length ? { "sparrow.interfaces": new Map(annotated) } : {},
+  })
+
+  test("finds the current version without a problem", () => {
+    const found = findAgents(schemaOf([facet(16, agentsHash)]))
+    expect(found.facets.map((f) => f.id)).toEqual([16])
+    expect(found.problems).toEqual([])
+  })
+
+  test("finds a shipped older minor version and warns", () => {
+    const found = findAgents(schemaOf([facet(16, shipped("1.2.0"))]))
+    expect(found.facets.map((f) => f.id)).toEqual([16])
+    expect(found.problems).toEqual([
+      {
+        contract: "parrot.agents",
+        have: "1.2.0",
+        want: `^${agentsInterface.version}`,
+        kind: "older-minor",
+        severity: "warning",
+      },
+    ])
+  })
+
+  test("finds a newer minor version that the hub names, without a problem", () => {
+    const found = findAgents(
+      schemaOf([facet(20, unknown), facet(16, agentsHash)], [[unknown, ["parrot.agents", "1.9.0"]]]),
+    )
+    expect(found.facets.map((f) => f.id)).toEqual([16, 20])
+    expect(found.problems).toEqual([])
+  })
+
+  test("leaves out a newer major version and reports it", () => {
+    const found = findAgents(schemaOf([facet(16, unknown)], [[unknown, ["parrot.agents", "2.0.0"]]]))
+    expect(found.facets).toEqual([])
+    expect(found.problems.map((p) => [p.kind, p.have, p.severity])).toEqual([
+      ["newer-major", "2.0.0", "error"],
+    ])
+  })
+
+  test("reports a schema without a service as missing", () => {
+    const found = findAgents(schemaOf([facet(16, null), facet(17, unknown)]))
+    expect(found.facets).toEqual([])
+    expect(found.problems.map((p) => [p.kind, p.have])).toEqual([["missing", ""]])
+  })
+
+  test("agentsFacets returns the facets and ignores the problems", () => {
+    const s = schemaOf([facet(16, shipped("1.2.0"))])
+    expect(agentsFacets(s)).toEqual(findAgents(s).facets)
   })
 })
 

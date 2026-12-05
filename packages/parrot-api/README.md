@@ -1,7 +1,7 @@
 # parrot-api
 
 `@aiviarium/parrot-api` is what a client of Parrot depends on: the `parrot.agents` Sparrow interface, its
-TypeScript types, its document and a typed client. It has no runtime dependencies. Any Sparrow session with
+TypeScript types, its document and a typed client. It depends only on `@aiviarium/sparrow`, for matching versions. Any Sparrow session with
 `call` and `stream` fits, such as a `Session` of `@aiviarium/sparrow`.
 
 ```ts
@@ -19,7 +19,8 @@ for await (const e of parrot.stream("Sessions.watch", { session: s.id })) consol
 | --- | --- |
 | `definition/agents.ts` | The interface, written with the builder in `definition/idl.ts`, every ID given |
 | `src/generated.ts` | Generated: the types, `Methods` and `agentsInterface` |
-| `src/client.ts` | `AgentsClient`, `agentsFacets`, `agentsHash` and `agentsDocument` |
+| `src/client.ts` | `AgentsClient`, `findAgents`, `agentsFacets`, `agentsHash` and `agentsDocument` |
+| `src/known.ts` | Generated: `agentsKnown`, the name, version and hash of every document in `interfaces/` |
 | `interfaces/` | Generated: the document of every published version, for a hub's list of interfaces |
 | `scripts/generate.ts` | Writes the generated files and the reference page, `docs/reference/interface.md` |
 

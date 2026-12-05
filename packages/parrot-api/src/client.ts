@@ -1,6 +1,8 @@
 // A typed client for parrot.agents facets over any Sparrow session. It needs only the session's call and
-// stream methods, so this package depends on no Sparrow library: a Session of @aiviarium/sparrow fits.
+// stream methods, so a Session of @aiviarium/sparrow fits. Finding facets uses Sparrow's compat functions.
+import { compat } from "@aiviarium/sparrow"
 import { agentsInterface, type Methods } from "./generated"
+import { agentsKnown } from "./known"
 
 /** What the client needs of a Sparrow session. */
 export interface Caller {
@@ -63,11 +65,38 @@ export interface FacetEntry {
   implements: Uint8Array | null
 }
 
-/** The facets of a schema that implement parrot.agents@1: one for each machine with a Parrot service. */
-export function agentsFacets<F extends FacetEntry>(schema: { facets: F[] }): F[] {
-  return schema.facets.filter((f) => f.implements !== null && sameBytes(f.implements, agentsHash))
+/** What finding facets reads of a schema: its facets and its annotations, where a hub names the interfaces. */
+export interface AgentsSchema<F extends FacetEntry> extends compat.SchemaLike {
+  facets: ReadonlyArray<F>
 }
 
-function sameBytes(a: Uint8Array, b: Uint8Array) {
-  return a.length === b.length && a.every((x, i) => x === b[i])
+/** The facets that implement parrot.agents in this package's major version, and the problems with finding them. */
+export interface AgentsFound<F extends FacetEntry> {
+  /** In ascending order of facet ID. A service one minor version older or newer is among them. */
+  facets: F[]
+  /**
+   * What to tell the person, worded by `compat.message`: an older minor version (a warning, since some
+   * methods are missing), a newer or older major version, or no service at all.
+   */
+  problems: compat.Problem[]
+}
+
+/**
+ * Finds the facets of a schema that implement parrot.agents from the version this package is built for up to
+ * its major version's end, by the hash of the document each claims and the interface list of the hub.
+ */
+export function findAgents<F extends FacetEntry>(schema: AgentsSchema<F>): AgentsFound<F> {
+  const found = compat.facetsImplementing(
+    schema,
+    agentsInterface.name,
+    `^${agentsInterface.version}`,
+    agentsKnown,
+  )
+  const byId = new Map<number, F>(schema.facets.map((f) => [f.id, f]))
+  return { facets: found.matches.map((m) => byId.get(m.id)!), problems: found.problems }
+}
+
+/** The facets of a schema that implement parrot.agents@1: one for each machine with a Parrot service. It ignores the problems `findAgents` reports. */
+export function agentsFacets<F extends FacetEntry>(schema: AgentsSchema<F>): F[] {
+  return findAgents(schema).facets
 }
