@@ -35,7 +35,7 @@ vale --minAlertLevel=warning README.md AGENTS.md packages/*/README.md docs
 
 Clone with `--recurse-submodules`, or run `git submodule update --init`, before `bun install`. To move to another Sparrow or Rookery commit, check it out in `deps/sparrow` or `deps/rookery` and commit the submodule. A Rookery commit must be on its main branch, and the plugin must still pass `rookery plugin check rookery-plugin`, which needs a Rookery build and Bun.
 
-`bun run test` takes about 5 seconds, most of it starting fake CLIs, and `scripts/test-hub.sh` about 2 with a warm Go build cache. `scripts/test-rookery.sh` takes about 20 seconds with a warm Go build cache, most of it building webdev. CI runs the TypeScript, hub and Rookery jobs side by side for a change to `packages/`, `deps/`, `scripts/` or the Bun and Biome files at the root. A change to Markdown alone runs only Vale. Started by hand, CI runs everything.
+`bun run test` takes about 5 seconds, most of it starting fake CLIs, and `scripts/test-hub.sh` about 2 with a warm Go build cache. `scripts/test-rookery.sh` takes about 20 seconds with a warm Go build cache, most of it building webdev. CI runs the TypeScript, hub and Rookery jobs side by side for a change to `packages/`, `deps/`, `scripts/` or the Bun and Biome files at the root. A change to Markdown alone runs only Vale. Started by hand, CI runs everything. A pull request's CI finishes within 5 minutes of the push: a new job keeps to that budget, or runs nightly instead.
 
 ## Tests
 
