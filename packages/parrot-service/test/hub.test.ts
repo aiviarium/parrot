@@ -131,3 +131,77 @@ describe.skipIf(!SPARROW)("on the reference hub", () => {
     await session.close()
   })
 })
+
+// The service's link to the hub is hybrid post-quantum (mono#153): Bun 1.4 and later offer X25519MLKEM768 in the TLS
+// handshake of a wss:// WebSocket, and the Go hub logs the group a link negotiated at debug.
+describe.skipIf(!SPARROW)("the key exchange of the link", () => {
+  test("the hub logs X25519MLKEM768 for the service's WebSocket", async () => {
+    const dir = folder()
+    const addrs = join(dir, "addrs.json")
+    writeFileSync(
+      join(dir, "hub.json"),
+      JSON.stringify({
+        websocket: "127.0.0.1:0",
+        selfSigned: true,
+        hosts: ["127.0.0.1"],
+        dataDir: join(dir, "data"),
+        bootstrap: [{ principal: "user:admin", credential: ADMIN }],
+        connectTimeoutMs: 3000,
+        log: "debug",
+      }),
+    )
+    const mine: ReturnType<typeof Bun.spawn>[] = []
+    try {
+      const hub = Bun.spawn([SPARROW!, "hub", "-config", join(dir, "hub.json"), "-addr-file", addrs], {
+        stdout: "ignore",
+        stderr: "pipe",
+      })
+      mine.push(hub)
+      let log = ""
+      const logged = (async () => {
+        for await (const chunk of hub.stderr as ReadableStream<Uint8Array>)
+          log += new TextDecoder().decode(chunk)
+      })()
+      void logged
+      await fileAppears(addrs)
+      const { websocket, certHash } = JSON.parse(readFileSync(addrs, "utf8")) as {
+        websocket: string
+        certHash: string
+      }
+
+      const admin = [SPARROW!, "admin", "-url", websocket, "-cert-hash", certHash, "-token", ADMIN]
+      await run([...admin, "set-secret", "parrot-link", "-"], LINK)
+      const doc = join(dir, "doc.json")
+      writeFileSync(doc, JSON.stringify({ nodes: { [NODE]: { link: { credential: "parrot-link" } } } }))
+      await run([...admin, "commit", doc])
+
+      // The hub's certificate is self-signed: the test trusts it for the service alone.
+      mine.push(
+        Bun.spawn(
+          [...SERVICE, "serve", "--hub", websocket, "--node", NODE, "--memory", "--provider", "fake"],
+          {
+            env: { ...process.env, PARROT_HUB_CREDENTIAL: LINK, NODE_TLS_REJECT_UNAUTHORIZED: "0" },
+            stderr: "inherit",
+          },
+        ),
+      )
+      const deadline = Date.now() + DEADLINE_MS
+      const linked = () =>
+        log.split("\n").some((l) => l.includes(`principal=node:${NODE}`) && l.includes("tls_group="))
+      while (!linked()) {
+        if (Date.now() > deadline) throw new Error(`the hub never logged the service's link:\n${log}`)
+        await Bun.sleep(20)
+      }
+      const groups = log
+        .split("\n")
+        .filter((l) => l.includes(`principal=node:${NODE}`))
+        .map((l) => /tls_group=(\S+)/.exec(l)?.[1])
+        .filter((g) => g !== undefined)
+      expect(groups.length).toBeGreaterThan(0)
+      for (const g of groups) expect(g).toBe("X25519MLKEM768")
+    } finally {
+      for (const p of mine) p.kill()
+      await Promise.all(mine.map((p) => p.exited))
+    }
+  })
+})
