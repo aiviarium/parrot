@@ -35,8 +35,11 @@ function keyFile(text?: string, mode = 0o600): Record<string, string> {
 const FILE = "ANTHROPIC_API_KEY=sk-made-up-a\nOPENAI_API_KEY=sk-made-up-o\nOTHER=x\n=y\nNOVALUE=\n"
 
 describe("reading the key file", () => {
-  test("gives the keys it names and nothing else", () => {
-    expect(agentKeys(keyFile(FILE))).toEqual({ ANTHROPIC_API_KEY: "sk-made-up-a" })
+  test("gives the keys it names, one variable for each provider, and nothing else", () => {
+    expect(agentKeys(keyFile(FILE))).toEqual({
+      ANTHROPIC_API_KEY: "sk-made-up-a",
+      OPENAI_API_KEY: "sk-made-up-o",
+    })
   })
 
   test("is not used when others can read it", () => {
@@ -89,5 +92,20 @@ describe("writing the key file", () => {
       }
     }
     expect(existsSync(env.PARROT_AGENT_KEYS as string)).toBe(false)
+  })
+})
+
+describe("keys by provider", () => {
+  test("the file may hold a key for each provider, and a CLI is handed only the ones it takes", () => {
+    const env = keyFile(
+      "ANTHROPIC_API_KEY=sk-made-up-a\nOPENAI_API_KEY=sk-made-up-o\nOPENROUTER_API_KEY=sk-made-up-r\n",
+    )
+    expect(agentKeys(env)).toEqual({
+      ANTHROPIC_API_KEY: "sk-made-up-a",
+      OPENAI_API_KEY: "sk-made-up-o",
+      OPENROUTER_API_KEY: "sk-made-up-r",
+    })
+    expect(agentKeys(env, ["ANTHROPIC_API_KEY"])).toEqual({ ANTHROPIC_API_KEY: "sk-made-up-a" })
+    expect(agentKeys(env, [])).toEqual({})
   })
 })

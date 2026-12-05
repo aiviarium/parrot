@@ -340,3 +340,18 @@ describe("Claude Code's transcripts", () => {
     ).toBe("not_found")
   })
 })
+
+describe("what the Claude Code CLI is handed", () => {
+  test("never a subscription token, and only the Anthropic key of the key file", () => {
+    const keys = join(folder(), "agents.env")
+    writeFileSync(keys, "ANTHROPIC_API_KEY=sk-made-up-a\nOPENAI_API_KEY=sk-made-up-o\n", { mode: 0o600 })
+    const env = new ClaudeProvider({
+      command: ["claude"],
+      configDir: folder(),
+      env: { PARROT_AGENT_KEYS: keys, CLAUDE_CODE_OAUTH_TOKEN: "made-up-subscription-token" },
+    }).env()
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    expect(env.ANTHROPIC_API_KEY).toBe("sk-made-up-a")
+    expect(env.OPENAI_API_KEY).toBeUndefined()
+  })
+})

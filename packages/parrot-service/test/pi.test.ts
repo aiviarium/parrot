@@ -1,7 +1,7 @@
 // The Pi provider against the fake Pi of @aiviarium/parrot-agents, which speaks RPC mode and keeps its
 // session files where Pi does, in an agent folder of the test's own.
 import { describe, expect, test } from "bun:test"
-import { appendFileSync } from "node:fs"
+import { appendFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { PiProvider } from "../src/providers/pi"
 import { folder, idleAfter, runtimeWith, watch } from "./helpers"
@@ -159,5 +159,54 @@ describe("Pi's session files", () => {
     await here.runtime.prompt({ session: s.id, prompt: { text: "[[recall]]" } })
     await m.until((x) => x.texts().length === 3 && x.session?.state === "idle", "the resumed turn")
     expect(m.texts()).toEqual(["One", "Done.", "Before this you said: first [[text:One]] / more"])
+  })
+})
+
+describe("a plan of a subscription", () => {
+  const plan = (agentDir: string, name: string, type = "oauth") =>
+    writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ [name]: { type } }))
+
+  test("a Pi signed in to a Claude or ChatGPT plan is an error that says so, and starts no session", async () => {
+    for (const [name, words] of [
+      ["anthropic", "a Claude plan"],
+      ["openai-codex", "a ChatGPT plan"],
+    ] as const) {
+      const { runtime, cwd, agentDir } = pi()
+      plan(agentDir, name)
+      const [p] = await runtime.listProviders()
+      expect(p).toMatchObject({ id: "pi", status: "error" })
+      expect(p!.detail).toContain(`signed in to ${words}`)
+      expect(p!.detail).toContain("Use an API key")
+      expect(p!.credential).toBeUndefined()
+      await expect(runtime.start({ provider: "pi", cwd, prompt: { text: "hi" } }, "")).rejects.toMatchObject({
+        code: "failed_precondition",
+      })
+    }
+  })
+
+  test("a plan signed in to after the last probe is found when a session starts", async () => {
+    const { runtime, cwd, agentDir } = pi()
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "ready" })
+    plan(agentDir, "anthropic")
+    // The listing is still the cached one; the start looks again.
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "ready" })
+    await expect(runtime.start({ provider: "pi", cwd, prompt: { text: "hi" } }, "")).rejects.toMatchObject({
+      code: "failed_precondition",
+      message: expect.stringContaining("signed in to a Claude plan"),
+    })
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "error" })
+  })
+
+  test("an API key for the same provider is not a plan", async () => {
+    const { runtime, agentDir } = pi()
+    plan(agentDir, "anthropic", "api_key")
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "ready", credential: "apiKey" })
+  })
+
+  test("signing out removes the plan, and the provider is no longer an error", async () => {
+    const { runtime, agentDir } = pi({ FAKE_PI_NEEDS_AUTH: "1" })
+    plan(agentDir, "openai-codex")
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "error" })
+    expect(await runtime.signOut("pi")).toMatchObject({ status: "signedOut" })
   })
 })

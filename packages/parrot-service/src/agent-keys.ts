@@ -2,13 +2,13 @@
 // `~/.config/parrot/agents.env` or the file `$PARROT_AGENT_KEYS` names, which only the agent account can read.
 // A sign-in with the apiKey method writes it and signing out removes it. The file is read each time a CLI
 // starts, so a new key reaches the next session with no restart. A file that others can read is not used, and
-// the keys are never logged.
+// the keys are never logged. Each provider is handed only the variables its CLI takes, never the others'.
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
-/** The variables the file may set. Others in it are ignored. */
-export const AGENT_KEY_NAMES = ["ANTHROPIC_API_KEY"] as const
+/** The variables the file may set, each a provider's own. Others in it are ignored. */
+export const AGENT_KEY_NAMES = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"] as const
 export type AgentKeyName = (typeof AGENT_KEY_NAMES)[number]
 
 export function agentKeysFile(env: Record<string, string | undefined> = process.env): string {
@@ -32,12 +32,17 @@ function stored(file: string): Map<string, string> {
 }
 
 /**
- * The keys in the file, by variable name. Empty when there is no file, or when others can read it. Variables the
- * environment already sets win, so that whoever starts the service by hand can override the file.
+ * The keys in the file that a CLI takes, by variable name: the ones in `names`, which is a provider's own list.
+ * Empty when there is no file, or when others can read it. Variables the environment already sets win, so that
+ * whoever starts the service by hand can override the file.
  */
-export function agentKeys(env: Record<string, string | undefined> = process.env): Record<string, string> {
+export function agentKeys(
+  env: Record<string, string | undefined> = process.env,
+  names: readonly AgentKeyName[] = AGENT_KEY_NAMES,
+): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const [name, value] of stored(agentKeysFile(env))) if (!env[name]) out[name] = value
+  for (const [name, value] of stored(agentKeysFile(env)))
+    if ((names as readonly string[]).includes(name) && !env[name]) out[name] = value
   return out
 }
 

@@ -1,7 +1,7 @@
 // The opencode provider against the fake opencode server of @aiviarium/parrot-agents, which serves the v2
 // routes and event stream and keeps sessions in a folder of the test's own.
 import { describe, expect, test } from "bun:test"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { OpencodeProvider } from "../src/providers/opencode"
 import { folder, idleAfter, runtimeWith, watch } from "./helpers"
@@ -209,5 +209,48 @@ describe("opencode's mode and effort", () => {
     )
     expect(refused).toContain("needs a model")
     expect(runtime.get(s.id).effort).not.toBe("high")
+  })
+})
+
+describe("a plan of a subscription", () => {
+  const plan = (home: string, integration: string, method: string) =>
+    writeFileSync(join(home, "credentials.list"), JSON.stringify([{ integration, method, id: "cred_1" }]))
+
+  test("an opencode signed in to a ChatGPT or Copilot plan is an error that says so, and starts no session", async () => {
+    for (const [integration, method, words] of [
+      ["openai", "chatgpt-headless", "a ChatGPT plan"],
+      ["github-copilot", "device", "a GitHub Copilot plan"],
+    ] as const) {
+      const { runtime, cwd, home } = opencode(folder(), {})
+      plan(home, integration, method)
+      const [p] = await runtime.listProviders()
+      expect(p).toMatchObject({ id: "opencode", status: "error" })
+      expect(p!.detail).toContain(`signed in to ${words}`)
+      expect(p!.detail).toContain("Use an API key")
+      await expect(
+        runtime.start({ provider: "opencode", cwd, prompt: { text: "hi" } }, ""),
+      ).rejects.toMatchObject({ code: "failed_precondition" })
+    }
+  })
+
+  test("a plan signed in to after the last probe is found when a session starts", async () => {
+    const { runtime, cwd, home } = opencode()
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "ready" })
+    plan(home, "openai", "chatgpt-headless")
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "ready" })
+    await expect(
+      runtime.start({ provider: "opencode", cwd, prompt: { text: "hi" } }, ""),
+    ).rejects.toMatchObject({ code: "failed_precondition" })
+    expect((await runtime.listProviders())[0]).toMatchObject({ status: "error" })
+  })
+
+  test("an API key is not a plan, and signing out removes a plan", async () => {
+    const keyed = opencode(folder(), {})
+    plan(keyed.home, "openai", "key")
+    expect((await keyed.runtime.listProviders())[0]).toMatchObject({ status: "ready", credential: "apiKey" })
+    const planned = opencode(folder(), {})
+    plan(planned.home, "openai", "chatgpt-headless")
+    expect((await planned.runtime.listProviders())[0]).toMatchObject({ status: "error" })
+    expect(await planned.runtime.signOut("opencode")).toMatchObject({ status: "signedOut" })
   })
 })
