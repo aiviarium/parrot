@@ -2,6 +2,8 @@
 # Bun for Parrot's service and npm-distributed agent CLIs, checksum-verified and kept separate from the host's own Bun.
 - name: Choose the Bun build
   ansible.builtin.set_fact:
+    # Pinned to the Bun CI tests Parrot's service with (BUN_VERSION in .github/workflows/ci.yml), so a host runs the
+    # service on the runtime it was tested on. Move both together, with the hashes from the release's SHASUMS256.txt.
     rookery_parrot_bun_version: "1.4.3"
     rookery_parrot_bun_arch: "{{ 'aarch64' if ansible_facts.architecture == 'aarch64' else 'x64' }}"
     rookery_parrot_bun_sha256:
