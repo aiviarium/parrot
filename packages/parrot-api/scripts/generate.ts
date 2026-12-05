@@ -23,7 +23,7 @@ const check = process.argv.includes("--check")
 const unpublished = process.argv.includes("--unpublished")
 
 // heron is our own tool: pinned so that every checkout writes the same bytes. HERON names a binary instead.
-const HERON_VERSION = "52ef89776ae16f5e14670e163deed321117c0ef4"
+const HERON_VERSION = "26489e73c472583612fb332be039a2d6b26fd2f0"
 function heron(): string {
   if (process.env.HERON) return process.env.HERON
   const bin = join(root, ".heron", "bin")
@@ -40,9 +40,15 @@ function heron(): string {
   return join(bin, "heron")
 }
 const definition = join(root, "definition")
-const gen = Bun.spawnSync([heron(), "generate", "sparrow"], { cwd: definition, stdout: "ignore", stderr: "inherit" })
+const gen = Bun.spawnSync([heron(), "generate", "sparrow"], {
+  cwd: definition,
+  stdout: "ignore",
+  stderr: "inherit",
+})
 if (gen.exitCode !== 0) throw new Error("heron generate sparrow failed in definition/")
-const document = new Uint8Array(readFileSync(join(definition, ".heron", "sparrow", "parrot.agents.interface.sparrow")))
+const document = new Uint8Array(
+  readFileSync(join(definition, ".heron", "sparrow", "parrot.agents.interface.sparrow")),
+)
 const iface = schema.decodeInterface(document)
 const hash = schema.interfaceHash(iface)
 const types = schema.typeIndex(iface.types)
