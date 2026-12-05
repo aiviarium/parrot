@@ -76,7 +76,26 @@ The CLIs track their latest releases rather than a pinned version:
 - On each apply, every enabled CLI installs at its vendor's latest release or updates to it, verifying the checksums the vendor publishes. Disabling a CLI uninstalls it on the next apply.
 - Between applies, each CLI's built-in updater stays enabled.
 
-Install puts the binaries in place without credentials. Sign each CLI in as the agent account after the apply, before starting sessions with it: a client does that through `Providers.signIn`, with an account or an API key. See [Signing in](providers.md#signing-in).
+Install puts the binaries in place without credentials. `statusHooks`, on by default, also adds the agents' status hooks, as the next section says. Sign each CLI in as the agent account after the apply, before starting sessions with it: a client does that through `Providers.signIn`, with an account or an API key. See [Signing in](providers.md#signing-in).
+
+### Agent status in terminals
+
+When a CLI runs in a terminal of the host, Rookery can show what it is doing: working, blocked on a person, or done. Claude Code and Codex tell Rookery through their own hooks. Pi and opencode report natively, so Parrot installs nothing for them. Gemini CLI isn't a target.
+
+Applying `parrot/agents` adds hooks to the agent account's own settings, when `statusHooks` is on, which is the default:
+
+| CLI | File | Hook events |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Elicitation`, `ElicitationResult`, `Stop`, `StopFailure`, `SessionEnd` |
+| Codex | `~/.codex/hooks.json` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PermissionRequest`, `Stop`, `Interrupt` |
+
+Each hook runs `/usr/local/lib/parrot/hooks/status.sh`, which posts a report to the terminal's status socket. The hooks read no credential file and no token. Outside a Rookery terminal they print `{}` and do nothing, and they never fail a hook.
+
+- **Only Parrot's entries change.** The installer adds its entries beside yours and removes only the ones it wrote, known by their guard and script path. A hook of yours that mentions the script stays.
+- **Safe writes.** It writes the file in one step, keeps its mode, and leaves one backup, `settings.json.bak` or `hooks.json.bak`. A file that doesn't parse stays as it is, and the apply says so.
+- **Old CLIs.** Claude Code before 2.1.78 and Codex before 0.133 are skipped, and the next apply that finds them current adds the hooks.
+- **Turning it off.** Set `parrot/agents:statusHooks=false` and apply again. That removes Parrot's entries. Removing the whole `agents` feature leaves them in place. They then drain their input and do nothing, because the script is gone.
+- **Codex asks you to review new hooks.** Codex lists them under `/hooks` and runs them once you trust them. Parrot never approves that review for you. Until you do, Codex reports through its terminal output, if at all.
 
 ## A node of its own
 

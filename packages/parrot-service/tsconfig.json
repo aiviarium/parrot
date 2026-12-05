@@ -6,5 +6,11 @@
       "@rookery/sdk": ["../../deps/rookery/sdk/src/index.ts"]
     }
   },
-  "include": ["src", "test", "examples", "../../rookery-plugin/plugin.ts"]
+  "include": [
+    "src",
+    "test",
+    "examples",
+    "../../rookery-plugin/plugin.ts",
+    "../../rookery-plugin/hooks/agent-hooks.ts"
+  ]
 }

@@ -51,6 +51,7 @@ bun run typecheck
 bun run generate:check # the generated types, document and reference page are current
 bun run test
 scripts/test-hub.sh    # builds the reference hub (Go 1.24 or later) and runs the service on it
+scripts/test-rookery.sh # builds Rookery's dev host and runs the status hooks in its terminals
 ```
 
 The documentation site builds on Node 22 or later:
@@ -64,6 +65,10 @@ npm run build
 ## Contributing
 
 Read [AGENTS.md](AGENTS.md) for the layout, the checks and the conventions. Open an issue before a pull request.
+
+## Third-party code
+
+Some code follows other projects. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) holds their notices.
 
 ## License
 

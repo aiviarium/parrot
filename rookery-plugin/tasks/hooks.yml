@@ -1,0 +1,53 @@
+---
+# Status hooks: the agents' own hook settings tell the host's terminal what the agent is doing. This adds Parrot's
+# entries to Claude Code's and Codex's settings when the CLI is chosen and statusHooks is on, and removes them
+# otherwise.
+- name: Make room for the status hooks' program
+  ansible.builtin.file:
+    path: /usr/local/lib/parrot/hooks
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+- name: Install the status hooks' program and installer
+  ansible.builtin.copy:
+    src: "{{ rookery_plugin_dir }}/hooks/{{ item.name }}"
+    dest: "/usr/local/lib/parrot/hooks/{{ item.name }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - { name: status.sh, mode: "0755" }
+    - { name: agent-hooks.ts, mode: "0644" }
+  loop_control:
+    label: "{{ item.name }}"
+- name: Add or remove the status hooks of each agent CLI
+  ansible.builtin.command:
+    argv:
+      - runuser
+      - -u
+      - "{{ rookery_user }}"
+      - --
+      - /usr/local/lib/parrot/bun
+      - /usr/local/lib/parrot/hooks/agent-hooks.ts
+      - "{{ 'install' if (item.chosen | bool) and (rookery_parrot_statusHooks | default(true) | bool) else 'remove' }}"
+      - "{{ item.id }}"
+  environment:
+    HOME: "{{ rookery_agents_home }}"
+    PATH: "{{ rookery_agents_local_bin }}:/usr/local/bin:/usr/bin:/bin"
+  loop:
+    - { id: claude, chosen: "{{ rookery_parrot_claude | default(true) }}" }
+    - { id: codex, chosen: "{{ rookery_parrot_codex | default(true) }}" }
+  loop_control:
+    label: "{{ item.id }}"
+  register: rookery_agents_hooks
+  changed_when: (rookery_agents_hooks.stdout | default('')).startswith('changed')
+  failed_when: rookery_agents_hooks.rc != 0
+# A skipped CLI is no failure: the terminal's own status shows until it updates, and the next apply tries again.
+- name: Say which CLIs' status hooks were skipped
+  ansible.builtin.debug:
+    msg: "{{ item.item.id }}: {{ item.stdout }}"
+  loop: "{{ rookery_agents_hooks.results }}"
+  loop_control:
+    label: "{{ item.item.id }}"
+  when: item.stdout.startswith('skipped')
