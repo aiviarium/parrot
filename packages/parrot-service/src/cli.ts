@@ -145,7 +145,11 @@ async function serve(args: string[]) {
     if (providers.findIndex((q) => q.id === p.id) !== i) fail(`two providers are called ${p.id}`)
   const stateDir =
     values["state-dir"] ?? join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "parrot")
-  const store = values.memory ? new MemoryStore() : new SqliteStore(join(stateDir, "parrot.db"))
+  const store = values.memory
+    ? new MemoryStore()
+    : new SqliteStore(join(stateDir, "parrot.db"), {
+        onError: (e) => log(`the database did not take a write, which is tried again: ${e.message}`),
+      })
   const runtime = new Runtime({ providers, store, log })
 
   const ac = new AbortController()

@@ -315,7 +315,7 @@ export class Runtime {
 
   async remove(id: string): Promise<void> {
     const s = this.session(id)
-    await s.stop()
+    await s.discard()
     this.sessions.delete(id)
     this.store.removeSession(id)
     s.endWatchers()
