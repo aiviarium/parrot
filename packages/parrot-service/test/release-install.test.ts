@@ -5,7 +5,19 @@
 // PARROT_RELEASE_BIN and ansible-playbook on the PATH; without them it skips.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { chmodSync, copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Session } from "@aiviarium/sparrow"
 import { VERSION } from "../src/version"
@@ -61,8 +73,10 @@ async function apply(dir: string, vars: Record<string, unknown>) {
 }
 
 describe.skipIf(!WEBDEV || !RELEASE_BIN)("the service from a release", () => {
-  const releases = folder()
-  const target = join(folder(), "lib")
+  // Folders for the whole describe: helpers' folder() is removed after each test, and these outlive the first.
+  let base = ""
+  let releases = ""
+  let target = ""
   let server: ReturnType<typeof Bun.serve>
   let vars: Record<string, unknown>
   let stop: () => Promise<void> = async () => {}
@@ -70,6 +84,10 @@ describe.skipIf(!WEBDEV || !RELEASE_BIN)("the service from a release", () => {
   let hostId = ""
 
   beforeAll(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), "parrot-release-")))
+    releases = join(base, "releases")
+    target = join(base, "lib")
+    mkdirSync(releases)
     copyFileSync(RELEASE_BIN!, join(releases, ASSET))
     chmodSync(join(releases, ASSET), 0o755)
     server = Bun.serve({
@@ -95,6 +113,7 @@ describe.skipIf(!WEBDEV || !RELEASE_BIN)("the service from a release", () => {
     server?.stop(true)
     await session?.close().catch(() => {})
     await stop()
+    rmSync(base, { recursive: true, force: true })
   })
 
   test("installs the release's binary, and a second run changes nothing", async () => {
