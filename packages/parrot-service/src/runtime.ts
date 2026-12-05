@@ -9,11 +9,13 @@ import type {
   ConfigureInput,
   Discovered,
   DiscoverQuery,
+  EditInput,
   Event,
   HistoryQuery,
   ItemPage,
   ItemRef,
   ListEvent,
+  MoveInput,
   PromptInput,
   PromptResult,
   Request,
@@ -365,6 +367,18 @@ export class Runtime {
 
   async resume(id: string): Promise<Session> {
     return this.session(id).resume()
+  }
+
+  async edit(input: EditInput): Promise<void> {
+    await this.session(input.session).edit(input.item, input.prompt)
+  }
+
+  async move(input: MoveInput): Promise<void> {
+    await this.session(input.session).move(input.item, input.before)
+  }
+
+  async promote(ref: ItemRef): Promise<PromptResult> {
+    return this.session(ref.session).promote(ref.item)
   }
 
   async unqueue(ref: ItemRef): Promise<void> {

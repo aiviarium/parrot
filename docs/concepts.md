@@ -73,7 +73,7 @@ A prompt sent while no turn runs starts one. While a turn runs, `delivery` decid
 | `steer` | Joins the running turn, or fails with `unimplemented` |
 | `interrupt` | Interrupts the turn and runs next |
 
-The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent. A stop, a restart of the service, and a prompt the CLI did not take also pause the queue, and `Sessions.resume` sends it on. A prompt the CLI did not take fails its turn and shows the reason as the session's `error`. A prompt, a steer or a setting changes the session only after the CLI has taken it. A refused one doesn't show.
+The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent. `Sessions.edit` replaces a queued prompt's text, attachments and context, and `Sessions.move` puts it before another queued prompt or at the end. `Sessions.promote` sends it now: as a steer when a turn runs, and as the next turn, ahead of the rest, when none does. `Session.queue` lists the queued prompts in the order they run. A stop, a restart of the service, and a prompt the CLI did not take also pause the queue, and `Sessions.resume` sends it on. A prompt the CLI did not take fails its turn and shows the reason as the session's `error`. A prompt, a steer or a setting changes the session only after the CLI has taken it. A refused one doesn't show.
 
 ## Requests
 

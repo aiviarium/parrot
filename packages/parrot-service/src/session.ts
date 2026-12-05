@@ -267,6 +267,92 @@ export class SessionRuntime {
     })
   }
 
+  /** The queued prompt of an item, or why there is none: it was sent, or it never existed. */
+  private queuedOf(item: string): Queued {
+    this.load()
+    const q = this.queue.find((x) => x.item === item)
+    if (q) return q
+    if (isItem(this.entries!.get(item)))
+      throw new ParrotError("failed_precondition", "the prompt was already sent")
+    throw new ParrotError("not_found", `item ${item} does not exist`)
+  }
+
+  /** Replaces a queued prompt's text, attachments and context. It keeps its place and its item. */
+  edit(item: string, prompt: Prompt): Promise<void> {
+    return this.serial(async () => {
+      const q = this.queuedOf(item)
+      const payload = payloadOf(prompt)
+      q.payload = payload
+      this.ctx.store.putQueued(this.id, { item, position: q.position, prompt: payload })
+      this.patchItem(item, {
+        text: prompt.text,
+        attachments: payload.attachments.map((a) => ({
+          name: a.name,
+          contentType: a.contentType,
+          size: a.data.byteLength,
+        })),
+        context: payload.context,
+      })
+      this.refresh()
+    })
+  }
+
+  /** Puts a queued prompt before another queued one, or at the end. */
+  move(item: string, before?: string): Promise<void> {
+    return this.serial(async () => {
+      const q = this.queuedOf(item)
+      if (before === item) throw new ParrotError("invalid_argument", "a prompt cannot go before itself")
+      const rest = this.queue.filter((x) => x !== q)
+      let at = rest.length
+      if (before !== undefined) {
+        at = rest.findIndex((x) => x.item === before)
+        if (at < 0) throw new ParrotError("invalid_argument", `item ${before} is not queued`)
+      }
+      rest.splice(at, 0, q)
+      // Positions stay what the store sorts by; only the prompts that changed place are written again.
+      const positions = this.queue.map((x) => x.position).sort((a, b) => a - b)
+      rest.forEach((x, i) => {
+        if (x.position === positions[i]) return
+        x.position = positions[i]!
+        this.ctx.store.putQueued(this.id, { item: x.item, position: x.position, prompt: x.payload })
+      })
+      this.queue.splice(0, this.queue.length, ...rest)
+      this.refresh()
+    })
+  }
+
+  /**
+   * Sends a queued prompt now. During a turn it joins it as a steer; with none running it starts the next
+   * turn ahead of the rest, which stay as they were, paused or not. A prompt the CLI refuses stays queued.
+   */
+  promote(item: string): Promise<PromptResult> {
+    return this.serial(async () => {
+      const q = this.queuedOf(item)
+      if (!this.current) {
+        const { turn, error } = await this.startQueued(q)
+        if (error) throw error
+        return { item, delivered: "started", turn }
+      }
+      if (!(await this.features()).includes("steer"))
+        throw new ParrotError("unimplemented", `${this.info.provider} cannot steer a running turn`)
+      if (!this.binding) throw new ParrotError("failed_precondition", "the turn runs outside Parrot")
+      const turn = this.current.id
+      // Out of the queue while the CLI takes it, so a turn that ends meanwhile does not start it again.
+      this.dequeue(item)
+      try {
+        await this.binding.steer(q.payload)
+      } catch (e) {
+        this.queue.push(q)
+        this.queue.sort((a, b) => a.position - b.position)
+        this.ctx.store.putQueued(this.id, { item, position: q.position, prompt: q.payload })
+        throw e
+      }
+      this.patchItem(item, { state: "steered" }, undefined, turn)
+      this.refresh()
+      return { item, delivered: "steered", turn }
+    })
+  }
+
   /**
    * Runs a paused queue: starts the CLI again when it is not running, as a prompt would. A restart, a stop,
    * an interrupt and a prompt the CLI did not take pause the queue, and this is how a person says to go on.
@@ -574,14 +660,20 @@ export class SessionRuntime {
     if (this.current || this.info.queuePaused) return
     const next = this.queue[0]
     if (!next) return
+    return (await this.startQueued(next)).error
+  }
+
+  /** Takes a queued prompt out of the queue and starts a turn with it. */
+  private async startQueued(next: Queued): Promise<{ turn: string; error?: unknown }> {
     this.dequeue(next.item)
     const turn = this.beginTurn(next.item)
     this.patchItem(next.item, { state: "sent" }, undefined, turn.id)
     try {
       await this.send(next.payload)
+      return { turn: turn.id }
     } catch (e) {
       this.ctx.log(`session ${this.id}: a queued prompt failed: ${messageOf(e)}`)
-      return e
+      return { turn: turn.id, error: e }
     }
   }
 
@@ -803,6 +895,7 @@ export class SessionRuntime {
     if (this.removed) return
     const info = this.info
     info.queued = this.queue.length
+    info.queue = this.queue.map((q) => q.item)
     if (!info.queued) info.queuePaused = false
     info.requests = [...this.requests.values()].filter((r) => r.request.status === "open").length
     info.live = !!this.binding
@@ -874,6 +967,7 @@ export class SessionRuntime {
         .map((q) => ({ item: q.item, payload: q.prompt, position: q.position })),
     )
     this.info.queued = this.queue.length
+    this.info.queue = this.queue.map((q) => q.item)
     this.info.queuePaused = this.queue.length > 0
     this.info.requests = 0
     delete this.info.turn
