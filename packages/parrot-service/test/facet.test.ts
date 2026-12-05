@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { AgentsClient, agentsFacets, agentsHash, type Event } from "@aiviarium/parrot-api"
 import { MetaKeys, memPair, Session, type SparrowError, schema } from "@aiviarium/sparrow"
 import { agentsDefinition } from "../src/codec"
-import { serveConn } from "../src/serve"
+import { serveConn, VERSION } from "../src/serve"
 import { Model, setup } from "./helpers"
 
 async function connect() {
@@ -33,6 +33,7 @@ describe("the facet", () => {
     const facets = agentsFacets(hub.peerSchema!)
     expect(facets.map((f) => f.name)).toEqual(["host.studio.parrot"])
     expect(facets[0]!.implements).toEqual(agentsHash)
+    expect(facets[0]!.annotations["parrot.version"]).toBe(VERSION)
     schema.verifyImplements(facets[0]!, agentsDefinition)
     await node.close()
   })

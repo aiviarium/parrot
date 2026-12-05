@@ -6,10 +6,14 @@ import { agentsFacet } from "./codec"
 import { ParrotError } from "./errors"
 import type { Runtime } from "./runtime"
 import { messageOf } from "./session"
+import { VERSION } from "./version"
 
-/** The facet's definition, under the name it is published as. */
+/** The facet's annotation that names the service's version, for a client's health view. */
+export const VERSION_ANNOTATION = "parrot.version"
+
+/** The facet's definition, under the name it is published as, annotated with the service's version. */
 export function parrotFacet(name: string): schema.Facet {
-  return agentsFacet(name)
+  return { ...agentsFacet(name), annotations: { [VERSION_ANNOTATION]: VERSION } }
 }
 
 type Unary = (input: any, principal: string) => unknown
