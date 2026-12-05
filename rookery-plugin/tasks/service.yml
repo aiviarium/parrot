@@ -1,71 +1,34 @@
 ---
-# Bun, the Parrot sources at the chosen version, and the command rookeryd runs. Safe to run again: each step
-# changes something only when the version, the checksum or the config is different.
-- name: Ensure Parrot's Bun runtime is installed
-  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/bun.yml"
-# The sources are the commit the admin accepted for this plugin's source in Rookery, not a choice of the feature.
-- name: Check the plugin's source is a git repository
+# The Parrot service's binary and nothing else: no Bun, no sources, no build. Safe to run again: the download
+# happens only when the installed file's checksum differs from the release's.
+#
+# The binary is the asset of the release this plugin's source follows, checked against the SHA-256 Rookery
+# recorded for that release. The source is accepted by an admin, so no version or checksum is a choice of the feature.
+- name: Choose the release's binary
+  ansible.builtin.set_fact:
+    rookery_parrot_asset: "parrot-linux-{{ 'arm64' if ansible_facts.architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+    rookery_parrot_dir: "{{ rookery_parrot_bin_dir | default('/usr/local/lib/parrot') }}"
+- name: Check the plugin's source follows releases
   ansible.builtin.fail:
-    msg: "Parrot's service is fetched from the git repository of this plugin's source, and this source is a {{ rookery_plugin_source_kind }}. Add the Parrot repository as the plugin's source in Rookery."
-  when: rookery_plugin_source_kind != 'git'
-- name: Fetch the Parrot sources at the accepted commit
-  ansible.builtin.git:
-    repo: "{{ rookery_plugin_source_location }}"
-    dest: /opt/parrot
-    version: "{{ rookery_plugin_source_commit }}"
-    force: true
-  register: rookery_parrot_sources
-# Only Sparrow is needed to run: the Rookery submodule holds types for development.
-- name: Fetch Sparrow
-  ansible.builtin.command: git -C /opt/parrot submodule update --init --depth 1 deps/sparrow
-  when: rookery_parrot_sources is changed
-  changed_when: true
-- name: Check for installed packages
-  ansible.builtin.stat:
-    path: /opt/parrot/node_modules
-  register: rookery_parrot_modules
-# No lifecycle script of a package runs as root: this task runs as root, so it fetches and links packages only.
-# Sparrow's TypeScript package needs a build, which the next tasks run as the agent account.
-- name: Install the packages
-  ansible.builtin.command:
-    cmd: /usr/local/lib/parrot/bun install --frozen-lockfile --ignore-scripts
-    chdir: /opt/parrot
-  environment:
-    BUN_INSTALL_CACHE_DIR: /var/cache/parrot-bun
-  when: rookery_parrot_sources is changed or not rookery_parrot_modules.stat.exists
-  changed_when: true
-- name: Check for the built Sparrow
-  ansible.builtin.stat:
-    path: /opt/parrot/deps/sparrow/packages/sparrow/dist/index.js
-  register: rookery_parrot_sparrow
-- name: Build Sparrow as the agent
-  when: rookery_parrot_sources is changed or not rookery_parrot_sparrow.stat.exists
-  block:
-    - name: Read the agent's account
-      ansible.builtin.getent:
-        database: passwd
-        key: "{{ rookery_user }}"
-    - name: Let the agent write Sparrow's build folder
-      ansible.builtin.file:
-        path: /opt/parrot/deps/sparrow/packages/sparrow/dist
-        state: directory
-        owner: "{{ rookery_user }}"
-        mode: "0755"
-    - name: Build Sparrow
-      ansible.builtin.command:
-        argv: [runuser, -u, "{{ rookery_user }}", --, /usr/local/lib/parrot/bun, run, build]
-        chdir: /opt/parrot/deps/sparrow/packages/sparrow
-      environment:
-        HOME: "{{ ansible_facts.getent_passwd[rookery_user][4] }}"
-      changed_when: true
-    - name: Take the build folder back
-      ansible.builtin.file:
-        path: /opt/parrot/deps/sparrow/packages/sparrow/dist
-        state: directory
-        owner: root
-        recurse: true
-# Hosts applied by an earlier version have the command-file script, which nothing runs now.
-- name: Remove the old command file
+    msg: "Parrot's service is a binary from a release, and this plugin's source has no checksum for {{ rookery_parrot_asset }}. Add the Parrot repository as the plugin's source in Rookery with its releases followed."
+  when: rookery_plugin_source_release | length == 0 or rookery_plugin_source_sha256[rookery_parrot_asset] is not defined
+- name: Make room for Parrot's programs
   ansible.builtin.file:
-    path: /usr/local/bin/parrot-service
+    path: "{{ rookery_parrot_dir }}"
+    state: directory
+    mode: "0755"
+- name: Install the Parrot service {{ rookery_plugin_source_version }}
+  ansible.builtin.get_url:
+    url: "{{ rookery_plugin_source_release }}{{ rookery_parrot_asset }}"
+    dest: "{{ rookery_parrot_dir }}/parrot"
+    checksum: "sha256:{{ rookery_plugin_source_sha256[rookery_parrot_asset] }}"
+    mode: "0755"
+# Hosts applied by an earlier version have the sources and the command-file script, which nothing runs now.
+- name: Remove the old sources and command file
+  ansible.builtin.file:
+    path: "{{ item }}"
     state: absent
+  loop:
+    - /opt/parrot
+    - /usr/local/bin/parrot-service
+  when: rookery_parrot_bin_dir is not defined

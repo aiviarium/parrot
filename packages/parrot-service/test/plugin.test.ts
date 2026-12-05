@@ -32,6 +32,11 @@ describe("the Rookery plugin", () => {
       "rookery_plugin_source_kind",
       "rookery_plugin_source_location",
       "rookery_plugin_source_commit",
+      "rookery_plugin_source_version",
+      "rookery_plugin_source_release",
+      "rookery_plugin_source_sha256",
+      // A folder for the binary other than the host's, which tests set.
+      "rookery_parrot_bin_dir",
     ]
     const tasks = readdirSync(join(dir, "tasks")).map((f) => read(join("tasks", f)))
     const defined = new Set(fromRookery)
@@ -75,21 +80,31 @@ describe("the Rookery plugin", () => {
     })
   })
 
-  test("runs the commit accepted for the plugin's source, with no version or commit in the feature's config", () => {
+  test("installs the accepted release's binary, checked against its recorded checksum, with no version in the feature's config", () => {
     const source = read("plugin.ts")
     expect(source).not.toMatch(/[0-9a-f]{40}/)
     expect(source).not.toContain("PARROT_REF")
     const tasks = read("tasks/service.yml")
-    expect(tasks).toContain("{{ rookery_plugin_source_commit }}")
-    expect(tasks).toContain("{{ rookery_plugin_source_location }}")
-    expect(tasks).not.toContain("rookery_parrot_ref")
+    expect(tasks).toContain("{{ rookery_plugin_source_release }}")
+    expect(tasks).toContain("rookery_plugin_source_sha256")
+    expect(tasks).toMatch(/checksum: "sha256:/)
+    // No clone, no packages, no build, and no Bun for the service.
+    for (const gone of ["git:", "bun install", "bun run", "runuser", "tasks/bun.yml"])
+      expect(tasks, gone).not.toContain(gone)
+    // Hosts applied before lose the old sources.
+    expect(tasks).toMatch(/- \/opt\/parrot\n/)
+    expect(source).not.toContain("/opt/parrot")
+    expect(service?.service?.command).toEqual(["/usr/local/lib/parrot/parrot", "serve", "--stdio"])
+    expect(service?.packages).toEqual(["ca-certificates"])
+    // The plugin asks for the release facts, so a Rookery without them refuses it with a reason.
+    expect(JSON.parse(read("plugin.json")).requires.capabilities).toContain("plugin-releases")
     // No feature of the plugin takes a ref, a version or a commit.
     for (const feature of plugin.features ?? [])
       for (const name of Object.keys(configFieldsOf(feature.id)))
         expect(name).not.toMatch(/ref|version|commit/i)
-    expect(tasks).toMatch(/bun install --frozen-lockfile --ignore-scripts/)
-    expect(tasks).toContain("runuser")
+    // Bun stays for the npm CLIs, checksum-verified.
     expect(read("tasks/bun.yml")).toContain("sha256:")
+    expect(read("tasks/agents.yml")).toContain("tasks/bun.yml")
   })
 
   test("reads the service feature's config in the service, with a field for each one the feature declares", () => {

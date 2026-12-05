@@ -7,19 +7,14 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { connectWebSocket, Session } from "@aiviarium/sparrow"
+import type { Session } from "@aiviarium/sparrow"
 import { folder, within } from "./helpers"
+import { connectOwner, startWebdev } from "./webdev"
 
 const WEBDEV = process.env.PARROT_WEBDEV
 const STATUS = join(import.meta.dir, "../../../rookery-plugin/hooks/status.sh")
 
 setDefaultTimeout(30_000)
-
-interface Info {
-  url: string
-  owner: string
-  host: string
-}
 
 interface Agent {
   state: string
@@ -33,33 +28,6 @@ interface HostSession {
   agent?: Agent
 }
 
-/** What webdev printed once it was up, and a way to stop it. */
-async function startWebdev(bin: string) {
-  const child = Bun.spawn([bin], { stdin: "ignore", stdout: "pipe", stderr: "pipe" })
-  let err = ""
-  void (async () => {
-    for await (const chunk of child.stderr) err += new TextDecoder().decode(chunk)
-  })()
-  const reader = child.stdout.getReader()
-  let buf = ""
-  const line = (async () => {
-    for (;;) {
-      const nl = buf.indexOf("\n")
-      if (nl >= 0) return buf.slice(0, nl)
-      const { done, value } = await reader.read()
-      if (done) throw new Error(`webdev exited before it was up:\n${err}`)
-      buf += new TextDecoder().decode(value)
-    }
-  })()
-  const info = JSON.parse(await within(line, "webdev to start", 90_000)) as Info
-  const stop = async () => {
-    child.kill("SIGTERM")
-    // It removes its state directory once everything in it has stopped.
-    await within(child.exited, "webdev to stop", 15_000).catch(() => child.kill("SIGKILL"))
-  }
-  return { info, stop, stderr: () => err }
-}
-
 describe.skipIf(!WEBDEV)("status hooks on a Rookery host", () => {
   let stop: () => Promise<void> = async () => {}
   let session: Session
@@ -69,18 +37,7 @@ describe.skipIf(!WEBDEV)("status hooks on a Rookery host", () => {
     const web = await startWebdev(WEBDEV!)
     stop = web.stop
     host = `host.${web.info.host}`
-    // As a page does: the owner's token buys a ticket at the hub's connect endpoint, and the session signs in with it.
-    const origin = web.info.url.replace(/\/$/, "")
-    const res = await fetch(`${origin}/sparrow/connect`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${web.info.owner}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ client: { name: "parrot test", hostApi: "1" } }),
-    })
-    if (!res.ok) throw new Error(`the hub's connect endpoint said ${res.status}: ${await res.text()}`)
-    const { ticket } = (await res.json()) as { ticket: string }
-    session = await Session.connect(await connectWebSocket(`${origin.replace(/^http/, "ws")}/sparrow/ws`), {
-      auth: { scheme: "bearer", credentials: ticket },
-    })
+    session = await connectOwner(web.info)
   }, 180_000)
 
   afterAll(async () => {
