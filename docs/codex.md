@@ -62,9 +62,10 @@ An attached thread follows its rollout while no app server of the service runs i
 | --- | --- |
 | `missing` | `codex --version` fails |
 | `unsupported` | The version is older than 0.160 |
-| `signedOut` | `codex login status` fails, and neither `OPENAI_API_KEY` nor `CODEX_API_KEY` is set |
+| `signedOut` | `codex login status` fails |
+| `error` | `codex login status` gives no answer |
 | `ready` | Otherwise |
 
-The provider asks again after five minutes, and after a sign-in or sign-out.
+The CLI's own status decides: a key variable in the environment is not a sign-in, as `codex login status` doesn't count it. The `key` sign-in method stores a key with `codex login --with-api-key`. The provider asks again after five minutes, and after a sign-in or sign-out.
 
 Signing in through the service runs `codex login --device-auth` as the account the service runs as: the step is a page to open and a code to enter there. The `key` method runs `codex login --with-api-key` with the key on its standard input. See [Signing in](providers.md#signing-in).

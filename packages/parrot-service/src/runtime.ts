@@ -34,7 +34,7 @@ import { reap, recordProcesses } from "./cli-process"
 import { notFound, ParrotError } from "./errors"
 import { newId } from "./ids"
 import type { Provider, ProviderInfo } from "./provider"
-import { messageOf, SessionRuntime, titleOf, WATCH_BACKLOG } from "./session"
+import { acceptedBy, messageOf, SessionRuntime, titleOf, WATCH_BACKLOG } from "./session"
 import type { SignInFlow, SignInStepInfo } from "./signin"
 import type { Store } from "./store"
 import { workspaceOf } from "./workspace"
@@ -277,6 +277,8 @@ export class Runtime {
         `${info.label} is ${info.status}${info.detail ? `: ${info.detail}` : ""}`,
       )
     await mustBeFolder(input.cwd)
+    // A first prompt the CLI cannot take fails the call before a session is made for it.
+    if (input.prompt) acceptedBy(provider, input.prompt)
     const now = this.now()
     const s = this.make(
       {

@@ -4,6 +4,7 @@
 // own interface among them, are listed and read through a short-lived server.
 import { homedir } from "node:os"
 import {
+  agents,
   commands,
   modelRef,
   models,
@@ -54,6 +55,7 @@ const FEATURES: Feature[] = [
   "images",
   "files",
   "liveModel",
+  "liveMode",
   "usage",
 ]
 
@@ -198,7 +200,9 @@ type Stored = { id: string; connections?: { type: string; id: string; method?: s
 export class OpencodeProvider implements Provider {
   readonly id = "opencode"
   private probed: { at: number; ttl: number; info: Promise<ProviderInfo> } | undefined
-  private offer: { models?: Choice[]; commands?: Command[] } = {}
+  private offer: { models?: Choice[]; commands?: Command[]; modes?: Choice[] } = {}
+  /** The one run of a server to find out what opencode offers, which probes share. */
+  private learning: Promise<void> | undefined
   readonly command: string[]
 
   constructor(private readonly o: OpencodeOptions = {}) {
@@ -241,6 +245,7 @@ export class OpencodeProvider implements Provider {
             ],
           }),
       models: this.offer.models ?? base.models,
+      modes: this.offer.modes ?? base.modes,
       commands: this.offer.commands ?? base.commands,
     }
   }
@@ -319,6 +324,10 @@ export class OpencodeProvider implements Provider {
       untilSome(server, "/api/command", commands).then((c) => {
         if (c.length) this.offer.commands = c
       }),
+      server.call("GET", "/api/agent").then((a) => {
+        const found = agents(a)
+        if (found.length) this.offer.modes = found
+      }),
     ]).catch(() => {})
   }
 
@@ -348,12 +357,37 @@ export class OpencodeProvider implements Provider {
         status: "unsupported",
         detail: `opencode ${version} is older than ${OLDEST.join(".")}, whose server API the provider needs`,
       }
-    await this.withServer(homedir(), (s) => this.learn(s)).catch(() => {})
-    const held = await this.stored()
-      .then((all) => all.flatMap((i) => i.connections ?? []).filter((c) => c.type === "credential"))
-      .catch(() => [])
+    // What opencode stores says whether it is signed in, and needs no server. A server is started once, for
+    // the models, modes and commands it offers, and by a session after that: a probe never starts one.
+    let connections: NonNullable<Stored[number]["connections"]>
+    try {
+      connections = (await this.stored()).flatMap((i) => i.connections ?? [])
+    } catch (e) {
+      return { ...info, status: "error", detail: (e as Error).message }
+    }
+    if (!connections.length)
+      return {
+        ...info,
+        status: "signedOut",
+        detail: "opencode is not signed in: sign in through Providers.signIn",
+      }
+    const held = connections.filter((c) => c.type === "credential")
     if (held.length) info.credential = held.every((c) => c.method === "key") ? "apiKey" : "account"
+    await this.learnOnce()
     return info
+  }
+
+  /** Finds out what opencode offers with one short-lived server, once; a failed attempt may be tried again. */
+  private learnOnce(): Promise<void> {
+    if (this.offer.models) return Promise.resolve()
+    this.learning ??= this.withServer(homedir(), async (s) => {
+      await this.learn(s)
+    })
+      .catch(() => {})
+      .finally(() => {
+        this.learning = undefined
+      })
+    return this.learning
   }
 
   /** Runs a short-lived server for one task, such as listing sessions. */
@@ -378,17 +412,27 @@ export class OpencodeProvider implements Provider {
         if (r) id = opts.resume.id
         else throw new Error(`opencode has no session ${opts.resume.id}`)
       }
+      // The effort is the model's variant, so it goes with a model; without one opencode's own default stays.
+      const ref = opts.model ? withVariant(modelRef(opts.model), opts.effort) : undefined
       if (!id) {
-        const ref = opts.model ? modelRef(opts.model) : undefined
-        const created = await server.call("POST", "/api/session", ref ? { model: ref } : {})
+        const created = await server.call("POST", "/api/session", {
+          ...(ref ? { model: ref } : {}),
+          ...(opts.mode ? { agent: opts.mode } : {}),
+        })
         id = String(created.data?.id ?? "")
         if (!id) throw new Error("opencode made no session")
+      } else {
+        // A session that is taken up again gets the settings the person chose for it.
+        if (opts.mode) await server.call("POST", `/api/session/${id}/agent`, { agent: opts.mode })
+        if (ref) await server.call("POST", `/api/session/${id}/model`, { model: ref })
       }
-      const b = new OpencodeBinding(server, id, sink)
+      const b = new OpencodeBinding(server, id, sink, opts.model)
       // The stream is followed before anything is sent, so no event of the first turn is lost.
       await b.follow()
       sink.native({ id })
       if (opts.model) sink.settings({ model: opts.model })
+      if (opts.mode) sink.settings({ mode: opts.mode })
+      if (opts.model && opts.effort) sink.settings({ effort: opts.effort })
       return b
     } catch (e) {
       await server.stop()
@@ -453,6 +497,11 @@ async function untilSome<T>(server: Server, path: string, parse: (v: Json) => T[
   }
 }
 
+/** A model reference with the variant that is its effort, when there is one. */
+function withVariant(ref: Json | undefined, effort: string | undefined): Json | undefined {
+  return ref && effort ? { ...ref, variant: effort } : ref
+}
+
 /** One `opencode serve` for a session. */
 export class OpencodeBinding implements Binding {
   private readonly session: OpencodeSession
@@ -463,6 +512,7 @@ export class OpencodeBinding implements Binding {
     private readonly server: Server,
     private readonly id: string,
     private readonly sink: Sink,
+    private model?: string,
   ) {
     this.session = new OpencodeSession(sink, id)
     void server.proc.exited.then((x) => {
@@ -520,9 +570,23 @@ export class OpencodeBinding implements Binding {
   }
 
   async configure(s: Settings) {
-    if (s.model) {
-      const ref = modelRef(s.model)
-      if (ref) await this.server.call("POST", `/api/session/${this.id}/model`, { model: ref })
+    // Each setting is reported once opencode has taken it, so a refused one leaves the session as it was.
+    if (s.mode) {
+      await this.server.call("POST", `/api/session/${this.id}/agent`, { agent: s.mode })
+      this.sink.settings({ mode: s.mode })
+    }
+    if (s.model || s.effort) {
+      const model = s.model ?? this.model
+      if (!model) throw new Error("opencode needs a model to set an effort on: pick one first")
+      const ref = modelRef(model)
+      if (ref) {
+        await this.server.call("POST", `/api/session/${this.id}/model`, { model: withVariant(ref, s.effort) })
+        this.model = model
+        this.sink.settings({
+          ...(s.model ? { model: s.model } : {}),
+          ...(s.effort ? { effort: s.effort } : {}),
+        })
+      }
     }
   }
 

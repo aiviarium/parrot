@@ -65,9 +65,14 @@ An attached session follows its transcript while no CLI of the service runs it, 
 | --- | --- |
 | `missing` | `claude --version` fails |
 | `unsupported` | The version is older than 2.1 |
-| `signedOut` | `claude auth status --json` says `loggedIn: false`, and neither `ANTHROPIC_API_KEY` nor `CLAUDE_CODE_OAUTH_TOKEN` is set |
-| `ready` | Otherwise |
+| `signedOut` | `claude auth status --json` says `loggedIn: false` |
+| `error` | The status gives no answer |
+| `ready` | The status says `loggedIn: true` |
 
-The provider asks again after five minutes, and after a sign-in or sign-out. It reads only `loggedIn` from the status, never the account's details.
+The CLI's own status decides. A key in the environment counts when the CLI counts it, and the status then names it as the credential, so the provider reports `apiKey`. The provider doesn't check a key against Anthropic: that is left to the CLI, and a key it rejects fails the first turn. The provider asks again after five minutes, and after a sign-in or sign-out. It reads only `loggedIn` and the kind of credential from the status, never the account's details.
+
+## Attachments
+
+A prompt's attachments go to the CLI as content blocks: PNG, JPEG, GIF and WebP images as images, PDFs as documents, and text files, such as `text/*`, JSON and YAML, as text documents. Anything else is refused with `invalid_argument` before the session changes, and the message names the file and what Claude Code takes. The prompt's text is the last block, which is where Claude Code reads a slash command from: a prompt that starts with `/compact` runs the command, with the context before it.
 
 Signing in through the service runs `claude auth login` as the account the service runs as: the step is the page to open, and the code it shows is pasted back and written to the CLI's standard input. The `key` method takes an API key instead, which the service keeps for the account in a file only it can read, and gives to Claude Code in `ANTHROPIC_API_KEY`. See [Signing in](providers.md#signing-in).

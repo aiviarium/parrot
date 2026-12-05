@@ -7,7 +7,7 @@
 //
 //   [[text:Hello]]  [[think:...]]  [[tool:read {"filePath":"a.txt"}]]  [[bash:echo hi]] (asks first)
 //   [[subagent:Look around]]  [[hold]] (waits until steered or interrupted)  [[settings]] (says the model)
-//   [[recall]]  [[fail:Overloaded]]
+//   [[recall]]  [[fail:Overloaded]]  ([[settings]] says the model, its variant and the agent)
 //
 // `auth login <integration> --method <method>` (only in a terminal, as the real one) signs in the way the
 // real one does it for openai/chatgpt-headless and github-copilot/device: a code to enter on a page, done after
@@ -15,7 +15,7 @@
 // a mark for each character, as the real one does. The credentials are kept in FAKE_OPENCODE_HOME. `auth list --format json` and
 // `auth logout <integration> <credential>` list and remove them.
 import { execSync } from "node:child_process"
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -51,6 +51,9 @@ if (args[0] === "auth") {
       l.push({ type: "credential", id: c.id, label: c.integration, method: c.method })
       byIntegration.set(c.integration, l)
     }
+    // A key in the environment is a connection of its own, as opencode lists one.
+    if (process.env.FAKE_OPENCODE_ENV_KEY)
+      byIntegration.set("fake-env", [{ type: "environment", id: "env_1", label: "FAKE_API_KEY" }])
     process.stdout.write(
       `${JSON.stringify([...byIntegration].map(([id, connections]) => ({ id, name: id, connections })))}\n`,
     )
@@ -256,7 +259,9 @@ async function run(s, text) {
         while (!r.steered && !r.aborted) await new Promise((res) => (r.wake = res))
         break
       case "settings":
-        say(`Settings: model=${s.model.providerID}/${s.model.id}`)
+        say(
+          `Settings: model=${s.model.providerID}/${s.model.id}${s.model.variant ? ` variant=${s.model.variant}` : ""}${s.agent && s.agent !== "build" ? ` agent=${s.agent}` : ""}`,
+        )
         break
       case "recall":
         say(`Before this you said: ${s.said.slice(0, -1).join(" / ") || "nothing"}`)
@@ -304,6 +309,8 @@ function body(req) {
   })
 }
 
+// A test can count the servers that were started: each appends a line here.
+if (process.env.FAKE_OPENCODE_SERVER_LOG) appendFileSync(process.env.FAKE_OPENCODE_SERVER_LOG, "serve\n")
 const server = createServer(async (req, res) => {
   const send = (code, v) => {
     res.writeHead(code, { "content-type": "application/json" })
@@ -332,6 +339,16 @@ const server = createServer(async (req, res) => {
         { modelID: "fake-2", providerID: "fake", name: "Fake 2", enabled: true },
       ],
     })
+  if (url.pathname === "/api/agent")
+    return send(200, {
+      location,
+      data: [
+        { id: "build", name: "Build", description: "The default agent.", mode: "primary", hidden: false },
+        { id: "plan", name: "Plan", mode: "primary", hidden: false },
+        { id: "general", name: "General", mode: "subagent", hidden: false },
+        { id: "title", name: "Title", mode: "primary", hidden: true },
+      ],
+    })
   if (url.pathname === "/api/command")
     return send(200, { location, data: [{ name: "review", description: "review changes" }] })
   if (url.pathname === "/api/session" && req.method === "GET")
@@ -348,8 +365,13 @@ const server = createServer(async (req, res) => {
       created: now,
       updated: now,
       model: b.model
-        ? { id: b.model.id, providerID: b.model.providerID }
+        ? {
+            id: b.model.id,
+            providerID: b.model.providerID,
+            ...(b.model.variant ? { variant: b.model.variant } : {}),
+          }
         : { id: "fake-1", providerID: "fake" },
+      agent: b.agent ?? "build",
       said: [],
       messages: [],
     }
@@ -399,9 +421,18 @@ const server = createServer(async (req, res) => {
     return send(200, { interrupted: !!r })
   }
   if (s && parts[3] === "model") {
-    s.model = { id: b.model.id, providerID: b.model.providerID }
+    s.model = {
+      id: b.model.id,
+      providerID: b.model.providerID,
+      ...(b.model.variant ? { variant: b.model.variant } : {}),
+    }
     save(s)
     emit("session.model.selected", { sessionID: s.id, model: s.model })
+    return send(200, { data: view(s) })
+  }
+  if (s && parts[3] === "agent") {
+    s.agent = b.agent
+    save(s)
     return send(200, { data: view(s) })
   }
   if (s && parts[3] === "permission" && parts[5] === "reply") {

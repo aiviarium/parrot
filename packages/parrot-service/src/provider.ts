@@ -61,6 +61,11 @@ export interface Provider {
   info(): Promise<ProviderInfo>
   start(opts: StartOptions, sink: Sink): Promise<Binding>
   /**
+   * Throws, with what to do about it, when the CLI cannot take a prompt, such as an attachment of a kind it does
+   * not read. Called before anything changes, so a refused prompt leaves no trace.
+   */
+  checkPrompt?(prompt: PromptPayload): void
+  /**
    * Signs the CLI in, as the account the service runs as: runs its own login, tells the person what to do through
    * the flow, and resolves once the CLI is signed in. A failed sign-in rejects with what the CLI said, and the
    * signal aborts a sign-in a client cancelled. Only for CLIs whose login the service can drive.
