@@ -42,14 +42,13 @@ $admin set-secret parrot-link - < .cache/hub/link
 cat > .cache/hub/doc.json <<EOF
 {
   "nodes": { "parrot.local": { "link": { "credential": "parrot-link" } } },
-  "grants": [{ "principal": "user:alice", "target": "parrot.local", "level": "use" }],
-  "extensions": { "ref.interfaces": "$(bun packages/parrot-service/src/cli.ts interface --ref-interfaces)" }
+  "grants": [{ "principal": "user:alice", "target": "parrot.local", "level": "use" }]
 }
 EOF
 $admin commit .cache/hub/doc.json
 ```
 
-`ref.interfaces` is the list of interface documents the hub holds, as hex. The hub checks the service's `implements` claim against it.
+The service sends the `parrot.agents` interface document with its schema, and the hub checks the service's `implements` claim against it.
 
 ## Serve
 

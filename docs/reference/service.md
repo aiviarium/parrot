@@ -10,7 +10,6 @@
 | `parrot serve --stdio` | Serves the parent process on standard input and output |
 | `parrot interface` | Writes the interface document |
 | `parrot interface --hash` | Writes the interface's hash, as hex |
-| `parrot interface --ref-interfaces` | Writes the reference hub's `ref.interfaces` extension holding the document, as hex |
 | `parrot version` | Writes the service's version and the interface it implements |
 
 In the repository, `bun packages/parrot-service/src/cli.ts` runs the command.

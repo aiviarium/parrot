@@ -104,7 +104,6 @@ Anywhere else, the service is a node of its own. The hub's document needs:
 | Entry | Holds |
 | --- | --- |
 | A node | Its id, such as `parrot.studio`, and a link credential it dials in with |
-| `ref.interfaces` | The interface documents the service claims, which `parrot interface` writes |
 | Grants | Who may use the node's facet |
 
 Then the service dials in:

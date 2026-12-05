@@ -4,7 +4,6 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
-import { cbor } from "@aiviarium/sparrow"
 import { DEFAULT_MAX_TURNS } from "./capacity"
 import { releaseManifest } from "./manifest"
 import type { Provider } from "./provider"
@@ -21,8 +20,7 @@ import { MemoryStore } from "./store"
 const USAGE = `Usage:
   parrot serve --hub URL --node ID [options]   serve on a Sparrow hub, as the node ID
   parrot serve --stdio [options]               serve to the parent process on standard input and output
-  parrot interface [--hash | --ref-interfaces] write the parrot.agents interface document, its hash, or
-                                               the reference hub's ref.interfaces extension holding it, as hex
+  parrot interface [--hash]                    write the parrot.agents interface document, or its hash as hex
   parrot version [--json]                      print the version, or the release manifest as JSON
 
 Options of serve:
@@ -61,11 +59,9 @@ async function main(argv: string[]) {
     case "interface": {
       const { values } = parseArgs({
         args: rest,
-        options: { hash: { type: "boolean" }, "ref-interfaces": { type: "boolean" } },
+        options: { hash: { type: "boolean" } },
       })
       if (values.hash) process.stdout.write(`${agentsInterface.hash}\n`)
-      else if (values["ref-interfaces"])
-        process.stdout.write(`${Buffer.from(cbor.encode([agentsDocument()])).toString("hex")}\n`)
       else process.stdout.write(agentsDocument())
       return
     }
