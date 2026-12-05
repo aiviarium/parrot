@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The fake Claude Code and Codex have no terminal UI any more: without `-p` or `app-server` they say so and exit with status 2.
 - The ACP translator reports to a `Sink`; permission choices are the agent's own options. The older `Reporter` and `./types` are gone.
 - The fake ACP agent has `[[edit]]`, `[[hold]]` and `[[settings]]`.
 

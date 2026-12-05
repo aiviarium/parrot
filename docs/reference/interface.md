@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.7.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.7.1`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.7.0` |
-| Hash | `0186296b2bfc6806ec51ee9b6c3e95acd5bcec1a7df1b917d3ef3051aae3272e91` |
+| Version | `1.7.1` |
+| Hash | `019dc53daa268ff73c88b8c83d09fb2730c475b490afad199dd14e77a4fbeeda1a` |
 
 ## Methods
 
@@ -489,7 +489,7 @@ Where an item's content came from. Type 110.
 | --- | --- |
 | `native` | The CLI's own protocol. |
 | `transcript` | The CLI's transcript file. |
-| `terminal` | The CLI's terminal screen. |
+| `terminal` | The CLI's terminal screen. No provider sets it. |
 | `runtime` | This service. |
 
 ### StepStatus

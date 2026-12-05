@@ -68,7 +68,7 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.9.1",
+      version: "0.10.0",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
@@ -201,18 +201,6 @@ describe("the Rookery plugin", () => {
     for (const match of codexMatches) {
       expect(match).toBe(".codex/packages/standalone")
     }
-  })
-
-  test("ships terminal profiles for installed CLIs not already built into Rookery", () => {
-    const profiles = agents?.terminalProfiles ?? []
-    expect(profiles).toEqual(["tui/opencode.yaml", "tui/pi.yaml", "tui/gemini.yaml"])
-    for (const file of profiles) {
-      expect(existsSync(join(dir, file))).toBe(true)
-      const content = read(file)
-      expect(content).toContain("profile:")
-      expect(content).toContain("match:")
-    }
-    expect(profiles.some((p) => p.includes("claude") || p.includes("codex"))).toBe(false)
   })
 })
 

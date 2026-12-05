@@ -28,7 +28,7 @@ The documentation is at [parrot.helight.dev](https://parrot.helight.dev/). The p
 
 - [Concepts](docs/concepts.md) covers the service, providers, sessions, turns, items and requests.
 - [Items and events](docs/items.md) covers what a session holds and how a client follows it.
-- [On Rookery hosts](docs/rookery.md) says how the Rookery plugin runs the service on a host, and how an agent that has only a terminal runs there.
+- [On Rookery hosts](docs/rookery.md) says how the Rookery plugin runs the service on a host.
 - [The interface](docs/reference/interface.md) lists every method and type of `parrot.agents@1`.
 
 ## What is in it
@@ -51,7 +51,6 @@ bun run typecheck
 bun run generate:check # the generated types, document and reference page are current
 bun run test
 scripts/test-hub.sh    # builds the reference hub (Go 1.24 or later) and runs the service on it
-scripts/test-rookery.sh # builds Rookery's dev host and runs the service on it, with an agent in a terminal
 ```
 
 The documentation site builds on Node 22 or later:

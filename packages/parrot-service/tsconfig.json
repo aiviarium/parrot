@@ -3,7 +3,6 @@
   "compilerOptions": {
     "types": ["bun"],
     "paths": {
-      "@rookery/api": ["../../deps/rookery/api/src/index.ts"],
       "@rookery/sdk": ["../../deps/rookery/sdk/src/index.ts"]
     }
   },

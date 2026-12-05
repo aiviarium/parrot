@@ -21,7 +21,7 @@ An item is one thing in a conversation. Its `body` is a union, and its variant s
 | `notice` | A line from the CLI or the service |
 | `error` | A `message` and an optional `code` |
 
-Every item also has its `turn`, its `parent` (such as the subagent whose step it is) and its `source`. The source is `native`, `transcript`, `terminal` or `runtime`. It says where the content came from, not which CLI made it. `streaming` is true while text still arrives. Outputs are cut at 64 KiB.
+Every item also has its `turn`, its `parent` (such as the subagent whose step it is) and its `source`. The source is `native`, `transcript` or `runtime`; `terminal` is a value no provider sets. It says where the content came from, not which CLI made it. `streaming` is true while text still arrives. Outputs are cut at 64 KiB.
 
 ## Turns
 

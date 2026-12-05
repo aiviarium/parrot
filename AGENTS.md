@@ -9,12 +9,12 @@ The Rust runtime that came before is at the tag `rust-final`.
 | Path | What it is |
 | --- | --- |
 | `packages/parrot-api/` | `@aiviarium/parrot-api`, what clients depend on. `definition/agents.ts` defines the interface with the builder in `definition/idl.ts`. `src/generated.ts`, `interfaces/` and `../../docs/reference/interface.md` are generated from it. `src/client.ts` has the typed client and the helpers to find facets |
-| `packages/parrot-service/` | `@aiviarium/parrot-service`, the service. `runtime.ts` holds every session and `session.ts` one session. `provider.ts` is the contract with providers, and `providers/` holds them, the fake one and the terminal one among them. `hostlink.ts` is how a service that rookeryd started calls its host, and `rookery-config.ts` reads the feature's config it gets. `cli-process.ts` runs a CLI as a child process. `facet.ts` serves the runtime as a Sparrow facet, `serve.ts` connects it to a hub or a parent process, and `cli.ts` is the `parrot` command. `store.ts` and `sqlite.ts` keep sessions, and `tail.ts` follows transcripts |
+| `packages/parrot-service/` | `@aiviarium/parrot-service`, the service. `runtime.ts` holds every session and `session.ts` one session. `provider.ts` is the contract with providers, and `providers/` holds them, the fake one among them. `rookery-config.ts` reads the feature's config it gets. `cli-process.ts` runs a CLI as a child process. `facet.ts` serves the runtime as a Sparrow facet, `serve.ts` connects it to a hub or a parent process, and `cli.ts` is the `parrot` command. `store.ts` and `sqlite.ts` keep sessions, and `tail.ts` follows transcripts |
 | `packages/parrot-agents/` | `@aiviarium/parrot-agents`: translators for the CLIs' wire protocols and transcripts in `src/`, reporting to the `Sink` in `src/sink.ts`, and fake CLIs in `fake/` |
 | `rookery-plugin/` | The Rookery plugin, `parrot/service`: `plugin.json` and `plugin.ts`, the Ansible tasks that install the service on a host, and the feature's service, which rookeryd starts with the feature's config in `ROOKERY_CONFIG`, a guide for agents on the host, and `interfaces/parrot.agents.cbor`, which `bun run generate` writes. It needs nothing of Rookery at run time. See `docs/rookery.md` |
 | `deps/sparrow/` | Sparrow, a pinned submodule. Its TypeScript package is a workspace member that `bun install` builds, and `scripts/test-hub.sh` builds its Go hub |
-| `deps/rookery/` | Rookery, a pinned submodule that is not a workspace member and is never installed. `scripts/test-rookery.sh` builds its dev host, webdev, from it. Types come from `deps/rookery/api` and the plugin SDK from `deps/rookery/sdk`, through `paths` in `packages/parrot-service/tsconfig.json`, so a host that runs the service needs only Sparrow. The root `package.json` lists `@aiviarium/sparrow` so the SDK's sources, which are outside every workspace, find it |
-| `scripts/` | `test-hub.sh`, the tests on the reference hub, and `test-rookery.sh`, the tests on a Rookery host |
+| `deps/rookery/` | Rookery, a pinned submodule that is not a workspace member and is never installed. The plugin SDK comes from `deps/rookery/sdk`, through `paths` in `packages/parrot-service/tsconfig.json`, so a host that runs the service needs only Sparrow. The root `package.json` lists `@aiviarium/sparrow` so the SDK's sources, which are outside every workspace, find it |
+| `scripts/` | `test-hub.sh`, the tests on the reference hub |
 | `site/` | The documentation site, following aiviarium/docs-base. `site/AGENTS.md` says how it is built |
 | `docs/` | The documentation pages, which read on GitHub and build the site |
 
@@ -30,7 +30,6 @@ bun run typecheck
 bun run generate:check
 bun run test
 scripts/test-hub.sh      # Go 1.24 or later
-scripts/test-rookery.sh  # Go as deps/rookery/go.work says
 vale --minAlertLevel=warning README.md AGENTS.md packages/*/README.md docs site/AGENTS.md
 
 cd site
@@ -40,15 +39,14 @@ npm run check   # typecheck, lint, link check and build
 
 Clone with `--recurse-submodules`, or run `git submodule update --init`, before `bun install`. To move to another Sparrow or Rookery commit, check it out in `deps/sparrow` or `deps/rookery` and commit the submodule. A Rookery commit must be on its main branch, and the plugin must still pass `rookery plugin check rookery-plugin`, which needs a Rookery build and Bun.
 
-`bun run test` takes about 5 seconds, most of it starting fake CLIs, and `scripts/test-hub.sh` about 2 with a warm Go build cache. `scripts/test-rookery.sh` takes about 20 seconds with a warm Go build cache, most of it starting webdev. CI runs the TypeScript, hub and Rookery jobs side by side for a change to `packages/`, `deps/`, `scripts/` or the Bun and Biome files at the root. It builds the documentation site for a change to `docs/` or `site/`, and a change to Markdown alone runs only Vale. Started by hand, CI runs everything.
+`bun run test` takes about 5 seconds, most of it starting fake CLIs, and `scripts/test-hub.sh` about 2 with a warm Go build cache. CI runs the TypeScript and hub jobs side by side for a change to `packages/`, `deps/`, `scripts/` or the Bun and Biome files at the root. It builds the documentation site for a change to `docs/` or `site/`, and a change to Markdown alone runs only Vale. Started by hand, CI runs everything.
 
 ## Tests
 
 - Most tests drive the runtime directly, or through a Sparrow session over the in-memory binding, with the fake provider and the memory store. `test/helpers.ts` has `setup`, folders that clean up after themselves, and `Model`, which applies watch events as a client would.
 - Every wait has a deadline (`within`, `Model.until`). Nothing waits for a fixed time to let something happen.
 - `test/hub.test.ts` runs only with `PARROT_SPARROW` set to a built hub, which `scripts/test-hub.sh` does.
-- `test/rookery.test.ts` runs only with `PARROT_WEBDEV` set to a built webdev, which `scripts/test-rookery.sh` does. webdev is Rookery's dev host: it runs the service as a feature's service, with a scripted agent, `fake-agent`, in a real terminal that the host's own profile reads. The tests wait on what the service and the host report. The path to the agent has to be known before webdev starts, so they give it a folder with `-agent-dir`.
-- A provider is tested against fake CLIs from `packages/parrot-agents/fake`, never a real model. The terminal provider is tested against a scripted host in `test/terminal.test.ts`, and `test/plugin.test.ts` holds the plugin to the service: the facet name, the interface document and the flags its command uses.
+- A provider is tested against fake CLIs from `packages/parrot-agents/fake`, never a real model. `test/plugin.test.ts` holds the plugin to the service: the facet name, the interface document and the flags its command uses.
 
 ## Changes that need a step more
 

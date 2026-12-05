@@ -29,15 +29,8 @@ function options(facet: string, runtime: Runtime) {
 }
 
 /** Serves the facet on standard input and output until the parent ends the session. */
-export async function serveStdio(
-  runtime: Runtime,
-  facet: string,
-  log: (m: string) => void,
-  /** Called once the session is up, for what needs to call the parent, such as a host's terminals. */
-  onSession?: (session: Session) => void,
-): Promise<void> {
+export async function serveStdio(runtime: Runtime, facet: string, log: (m: string) => void): Promise<void> {
   const session = await Session.connect(stdio(), options(facet, runtime))
-  onSession?.(session)
   log(`serving ${facet} on standard input and output`)
   const closed = await session.closed
   log(`the parent ended the session: ${why(closed)}`)

@@ -9,7 +9,6 @@ A provider runs one kind of agent CLI for the service. The service runs these:
 | `pi` | Pi, in RPC mode | [Pi](pi.md) |
 | `opencode` | opencode, through its server | [opencode](opencode.md) |
 | Any id | An ACP agent named with `--acp` | [ACP agents](acp.md) |
-| Any id | A program with only a terminal screen, named with `--terminal` on a Rookery host | [Agents in terminals](rookery.md#agents-in-terminals) |
 | `fake` | None: a scripted agent, with `--fake` or `--provider fake` | [The fake provider](#the-fake-provider) |
 
  The runtime keeps ids, turns, the queue, requests, sequence numbers, the store and the watchers. So a provider stays a translation between one CLI and a small contract, `Provider` in `packages/parrot-service/src/provider.ts`.

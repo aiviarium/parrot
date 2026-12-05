@@ -54,7 +54,6 @@ export default definePlugin({
       packages: ["ca-certificates", "curl", "tar", "unzip"],
       tasks: "tasks/agents.yml",
       guide: "guide.md",
-      terminalProfiles: ["tui/opencode.yaml", "tui/pi.yaml", "tui/gemini.yaml"],
       config: t.struct({
         claude: ui(t.bool, {
           label: "Claude Code",

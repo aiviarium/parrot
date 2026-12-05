@@ -6,12 +6,10 @@ import { parseArgs } from "node:util"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import { cbor } from "@aiviarium/sparrow"
 import { DEFAULT_MAX_TURNS } from "./capacity"
-import { HostLink } from "./hostlink"
 import type { Provider } from "./provider"
 import { builtinProviders } from "./providers"
 import { AcpProvider, acpAgent } from "./providers/acp"
 import { FakeProvider } from "./providers/fake"
-import { TerminalProvider, terminalAgent } from "./providers/terminal"
 import { rookeryConfig } from "./rookery-config"
 import { Runtime } from "./runtime"
 import { serveHub, serveStdio, VERSION } from "./serve"
@@ -39,9 +37,6 @@ Options of serve:
                            opencode, and every --acp agent)
   --acp ID=COMMAND         add an ACP agent as the provider ID, such as gemini="gemini --experimental-acp"; the
                            command is split at spaces; repeat it for several
-  --terminal ID=COMMAND    add an agent that has only a terminal screen as the provider ID, such as
-                           claude-tui=claude; it runs in a terminal of the Rookery host (ROOKERY_NODE), whose
-                           profile for the program reads its screen; repeat it for several
   --fake                   add the fake provider, a scripted agent for trying a client
   --fake-sign-in           with the fake provider, start it signed out, so a client can try signing in, with an account or a key
   --fake-transcripts DIR   a folder of fake transcripts for the fake provider to discover
@@ -101,7 +96,6 @@ async function serve(args: string[]) {
       "max-turns": { type: "string" },
       provider: { type: "string", multiple: true },
       acp: { type: "string", multiple: true },
-      terminal: { type: "string", multiple: true },
       fake: { type: "boolean" },
       "fake-sign-in": { type: "boolean" },
       "fake-transcripts": { type: "string" },
@@ -110,10 +104,7 @@ async function serve(args: string[]) {
   if (!!values.hub === !!values.stdio) fail(`serve needs one of --hub and --stdio\n${USAGE}`)
   if (values.hub && !values.node) fail("--hub needs --node, the node's id on the hub")
 
-  const hostLink = new HostLink()
-  const hostNode = HostLink.nodeOf()
   let acp: Provider[]
-  let terminals: Provider[]
   let addFake = !!values.fake
   let hostMaxTurns: number | undefined
   try {
@@ -122,23 +113,15 @@ async function serve(args: string[]) {
     addFake ||= rookery.fake
     hostMaxTurns = rookery.maxTurns
     acp = (values.acp ?? []).map((spec) => new AcpProvider(acpAgent(spec)))
-    terminals = (values.terminal ?? []).map((spec) => new TerminalProvider(terminalAgent(spec), hostLink))
   } catch (e) {
     fail((e as Error).message)
   }
-  if (terminals.length && !values.stdio)
-    fail(
-      "--terminal runs agents in the terminals of the Rookery host this service is started by, so it needs --stdio",
-    )
-  if (terminals.length && !hostNode)
-    fail("--terminal needs the host's node in $ROOKERY_NODE, which the host sets")
-  const builtin = [...builtinProviders(), ...acp, ...terminals]
+  const builtin = [...builtinProviders(), ...acp]
   const fake = new FakeProvider({
     ...(values["fake-sign-in"] ? { signedOut: true, keySignIn: true } : {}),
     ...(values["fake-transcripts"] ? { transcripts: values["fake-transcripts"] } : {}),
   })
-  // Without --provider the providers are the built-in ones as they are: an agent in a terminal named fake is not
-  // the fake provider.
+  // Without --provider the providers are the built-in ones as they are.
   const providers: Provider[] = []
   for (const id of values.provider ?? []) {
     const p = builtin.find((b) => b.id === id) ?? (id === "fake" ? fake : undefined)
@@ -168,10 +151,7 @@ async function serve(args: string[]) {
   process.once("SIGINT", stop)
   process.once("SIGTERM", stop)
   try {
-    if (values.stdio)
-      await serveStdio(runtime, values.facet ?? "parrot", log, (session) => {
-        if (hostNode) hostLink.bind(session, hostNode)
-      })
+    if (values.stdio) await serveStdio(runtime, values.facet ?? "parrot", log)
     else {
       const credential = values["credential-file"]
         ? (await Bun.file(values["credential-file"]).text()).trim()

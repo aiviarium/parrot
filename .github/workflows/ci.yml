@@ -107,28 +107,6 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: scripts/test-hub.sh
 
-  # The service as a feature's service of a real Rookery host, which is Go: webdev, Rookery's dev host, runs it
-  # with a scripted agent in a real terminal. A job of its own, so building webdev runs beside the other checks,
-  # with Go's module and build caches kept between runs.
-  rookery:
-    needs: changes
-    if: needs.changes.outputs.typescript
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: deps/rookery/go.work
-          cache-dependency-path: deps/rookery/**/go.sum
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
-      - run: scripts/test-rookery.sh
-
   docs:
     needs: changes
     if: needs.changes.outputs.docs

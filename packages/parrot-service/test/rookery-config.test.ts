@@ -11,7 +11,7 @@ describe("the feature config of a Rookery host", () => {
   })
 
   test("takes fake, and ignores the plugin's other fields", () => {
-    expect(of({ claude: true, terminals: ["claude-tui=claude"], fake: true })).toEqual({ fake: true })
+    expect(of({ claude: true, fake: true })).toEqual({ fake: true })
     expect(of({})).toEqual({ fake: false })
   })
 
