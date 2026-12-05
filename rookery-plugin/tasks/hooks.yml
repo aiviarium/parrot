@@ -23,6 +23,7 @@
     label: "{{ item.name }}"
 - name: Add or remove the status hooks of each agent CLI
   ansible.builtin.command:
+    chdir: "{{ rookery_agents_home }}"
     argv:
       - runuser
       - -u
