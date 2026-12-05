@@ -178,78 +178,35 @@
       register: rookery_agents_opencode_before
       changed_when: false
       failed_when: false
-    - name: Fetch latest opencode release metadata
-      ansible.builtin.uri:
-        url: https://opencode.ai/update/api/latest/cli/npm
-        return_content: true
-      register: rookery_agents_opencode_latest
-    - name: Check CPU AVX2 support for opencode x64 build
-      ansible.builtin.command: grep -qwi avx2 /proc/cpuinfo
-      register: rookery_agents_avx2
+    - name: Download opencode official installer
+      ansible.builtin.get_url:
+        url: https://opencode.ai/install
+        dest: /var/cache/parrot-agents/opencode-install.sh
+        force: true
+        mode: "0644"
+    - name: Install or update opencode as the agent
+      ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
+        argv:
+          - runuser
+          - -u
+          - "{{ rookery_user }}"
+          - --
+          - env
+          - "PATH={{ rookery_agents_home }}/.opencode/bin:/usr/local/bin:/usr/bin:/bin"
+          - /bin/bash
+          - /var/cache/parrot-agents/opencode-install.sh
+          - --no-modify-path
+      environment: "{{ rookery_agents_proxy | combine({'HOME': rookery_agents_home}) }}"
       changed_when: false
-      failed_when: false
-      when: ansible_facts.architecture != 'aarch64'
-    - name: Choose opencode target package
-      ansible.builtin.set_fact:
-        rookery_agents_opencode_version: "{{ rookery_agents_opencode_latest.json.version }}"
-        rookery_agents_opencode_scope: "{{ rookery_agents_opencode_latest.json.metadata.package | regex_replace('/cli$', '') }}"
-        rookery_agents_opencode_target: "{{ 'linux-arm64' if ansible_facts.architecture == 'aarch64' else ('linux-x64' if (rookery_agents_avx2.rc | default(1)) == 0 else 'linux-x64-baseline') }}"
-    - name: Install or update opencode from verified npm release tarball
-      when: rookery_agents_opencode_before.rc != 0 or rookery_agents_opencode_version not in (rookery_agents_opencode_before.stdout | default(''))
-      block:
-        - name: Fetch opencode package checksum metadata
-          ansible.builtin.uri:
-            url: "https://registry.npmjs.org/{{ rookery_agents_opencode_scope | replace('@', '%40') }}%2Fcli-{{ rookery_agents_opencode_target }}/{{ rookery_agents_opencode_version }}"
-            return_content: true
-          register: rookery_agents_opencode_npm
-        - name: Download opencode tarball and verify checksum
-          ansible.builtin.get_url:
-            url: "{{ rookery_agents_opencode_npm.json.dist.tarball }}"
-            dest: "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
-            checksum: "sha1:{{ rookery_agents_opencode_npm.json.dist.shasum }}"
-            mode: "0644"
-        - name: Verify opencode SHA-512 integrity digest
-          ansible.builtin.command:
-            argv:
-              - python3
-              - -c
-              - 'import base64, hashlib, sys; actual = "sha512-" + base64.b64encode(hashlib.sha512(open(sys.argv[1], "rb").read()).digest()).decode(); sys.exit(0 if actual == sys.argv[2] else 1)'
-              - "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
-              - "{{ rookery_agents_opencode_npm.json.dist.integrity }}"
-          when: rookery_agents_opencode_npm.json.dist.integrity is defined and rookery_agents_opencode_npm.json.dist.integrity is match('^sha512-')
-          changed_when: false
-        - name: Ensure opencode bin directories exist
-          ansible.builtin.file:
-            path: "{{ item }}"
-            state: directory
-            owner: "{{ rookery_user }}"
-            group: "{{ rookery_user }}"
-            mode: "0755"
-          loop:
-            - "{{ rookery_agents_home }}/.opencode"
-            - "{{ rookery_agents_home }}/.opencode/bin"
-        - name: Extract opencode binary as the agent
-          ansible.builtin.command:
-            chdir: "{{ rookery_agents_home }}"
-            argv:
-              - runuser
-              - -u
-              - "{{ rookery_user }}"
-              - --
-              - tar
-              - -xzf
-              - "/var/cache/parrot-agents/opencode-{{ rookery_agents_opencode_version }}-{{ rookery_agents_opencode_target }}.tgz"
-              - --strip-components=2
-              - -C
-              - "{{ rookery_agents_home }}/.opencode/bin"
-              - package/bin/opencode
-          changed_when: true
-        - name: Make opencode binary executable
-          ansible.builtin.file:
-            path: "{{ rookery_agents_home }}/.opencode/bin/opencode"
-            owner: "{{ rookery_user }}"
-            group: "{{ rookery_user }}"
-            mode: "0755"
+    - name: Read opencode version after installer
+      ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
+        argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_home }}/.opencode/bin/opencode", --version]
+      environment:
+        HOME: "{{ rookery_agents_home }}"
+      register: rookery_agents_opencode_after
+      changed_when: rookery_agents_opencode_before.rc != 0 or rookery_agents_opencode_before.stdout != rookery_agents_opencode_after.stdout
     - name: Link opencode onto the system PATH
       ansible.builtin.file:
         src: "{{ rookery_agents_home }}/.opencode/bin/opencode"
