@@ -1,9 +1,4 @@
 {
   "extends": "../tsconfig.base.json",
-  "compilerOptions": {
-    "paths": {
-      "@rookery/sdk": ["../deps/rookery/sdk/src/index.ts"]
-    }
-  },
   "include": ["plugin.ts"]
 }
