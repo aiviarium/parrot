@@ -85,12 +85,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-        with:
-          submodules: true
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: deps/sparrow/go/go.mod
-          cache-dependency-path: deps/sparrow/go/go.sum
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}

@@ -38,7 +38,6 @@ The documentation is at [aiviarium.helight.dev/parrot](https://aiviarium.helight
 | `packages/parrot-api` | `@aiviarium/parrot-api`: the interface definition, its TypeScript types, its document and a typed client. Clients depend on this alone |
 | `packages/parrot-service` | `@aiviarium/parrot-service`: the runtime, its store, the providers and the `parrot` command |
 | `packages/parrot-agents` | `@aiviarium/parrot-agents`: translators for the CLIs' protocols and transcripts, and fake CLIs |
-| `deps/sparrow` | Sparrow, pinned as a submodule, for its TypeScript package and the reference hub the tests run |
 
 The Rust runtime, its drivers and its terminal emulator ended at the tag `rust-final`.
 
