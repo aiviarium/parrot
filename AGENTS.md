@@ -85,6 +85,7 @@ Adding a provider means adding its row to the policy and having it reviewed, and
 
 ## Conventions
 
+- No plan files here. What a change decides goes into the spec in aiviarium/specs, or its planning tree while open, and open work into an issue. CI fails on files such as `plans/`, `PLAN.md` or `STATUS.md`.
 - Write a short, specific commit subject, and add a body only when it explains something the diff does not.
 - Commits and pull requests carry no attribution trailers, such as `Co-Authored-By` or `Assisted-by`, and no links to sessions.
 - A comment gives the reason for the code in a sentence. Neither code nor docs refer to plans or decisions made elsewhere.
