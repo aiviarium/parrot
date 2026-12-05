@@ -9,3 +9,6 @@ eggs/*/parrot/variants/
 # Build output and caches
 .cache/
 dist/
+
+# heron generate output and its pinned binary.
+.heron/

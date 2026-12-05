@@ -17,7 +17,7 @@ for await (const e of parrot.stream("Sessions.watch", { session: s.id })) consol
 
 | Path | What it is |
 | --- | --- |
-| `definition/agents.ts` | The interface, written with the builder in `definition/idl.ts`, every ID given |
+| `definition/index.heron` | The interface, written in Heron with `std/sparrow`, every ID given |
 | `src/generated.ts` | Generated: the types, `Methods` and `agentsInterface` |
 | `src/client.ts` | `AgentsClient`, `findAgents`, `agentsFacets`, `agentsHash` and `agentsDocument` |
 | `src/known.ts` | Generated: `agentsKnown`, the name, version and hash of every document in `interfaces/` |
@@ -30,7 +30,7 @@ The package follows semver over the interface. A minor release adds to the inter
 client to update. Values from a newer service may hold fields, enum values and variants this package
 doesn't know, and its types say how they arrive. A major release is a new interface.
 
-A change to the definition raises `VERSION` in `definition/agents.ts`, then runs `bun run generate`. A
+A change to the definition raises the version in `definition/index.heron`, then runs `bun run generate`. A
 published document never changes, and a test holds every version to the published ones of its major
 version.
 
