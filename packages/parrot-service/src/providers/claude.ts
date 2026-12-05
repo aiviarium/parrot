@@ -38,8 +38,8 @@ export interface ClaudeOptions {
 const PROBE_TTL_MS = 5 * 60_000
 /** How long the identity of the account is kept: every prompt asks, and a sign-in outside the service shows within it. */
 const IDENTITY_TTL_MS = 15_000
-/** How soon a probe that found the CLI not ready looks again: an apply may have just installed or signed it in. */
-const NOT_READY_PROBE_TTL_MS = 10_000
+/** How soon a probe that found the CLI not ready looks again (parrot.providers.contract.status_rechecked): an apply may have just installed or signed it in. */
+const NOT_READY_PROBE_TTL_MS = 30_000
 /** How long the CLI may take to answer `initialize` after it starts. */
 const START_TIMEOUT_MS = 60_000
 /** How much of a transcript is read to describe it. */

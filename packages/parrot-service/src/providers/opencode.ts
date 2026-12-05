@@ -36,8 +36,8 @@ export interface OpencodeOptions {
 }
 
 const PROBE_TTL_MS = 5 * 60_000
-/** How soon a probe that found the CLI not ready looks again: an apply may have just installed or signed it in. */
-const NOT_READY_PROBE_TTL_MS = 10_000
+/** How soon a probe that found the CLI not ready looks again (parrot.providers.contract.status_rechecked): an apply may have just installed or signed it in. */
+const NOT_READY_PROBE_TTL_MS = 30_000
 /** How long the server may take to listen after it starts. */
 const START_TIMEOUT_MS = 30_000
 /** How long a call to the server may take. */
