@@ -84,6 +84,7 @@ export default definePlugin({
           label: "Agent status in terminals",
           help: "Add hooks to Claude Code's and Codex's own settings that tell the host's terminal what the agent is doing. Only Parrot's entries are added or removed.",
           default: true,
+          group: "Options",
         }),
       }),
     }),
