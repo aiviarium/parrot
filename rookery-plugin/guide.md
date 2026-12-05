@@ -41,6 +41,11 @@ auto-update channels.
 
 Sign each enabled CLI in as `{{ rookery_user }}` before starting sessions with
 it: a client does that through Parrot, with an account or an API key. Removing a CLI from the feature's config uninstalls it on the next apply.
+
+While `statusHooks` is on, Claude Code's `~/.claude/settings.json` and Codex's `~/.codex/hooks.json` hold hooks
+from Parrot. They tell the terminal of this host what the agent is doing, and do nothing elsewhere. Only
+Parrot's entries are added or removed, and your own hooks stay. Turn `statusHooks` off and apply to remove them.
+If you remove the feature itself, they stay and do nothing. Codex asks you to review new hooks with `/hooks`.
 {% endif %}
 
 ## When something is wrong

@@ -1,6 +1,6 @@
 // The Rookery plugin in rookery-plugin/: what its definition promises is what the service and tasks do.
 import { describe, expect, test } from "bun:test"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import plugin, { migrate } from "../../../rookery-plugin/plugin"
@@ -38,11 +38,11 @@ describe("the Rookery plugin", () => {
     for (const f of plugin.features ?? [])
       for (const k of Object.keys(configFieldsOf(f.id))) defined.add(`rookery_parrot_${k}`)
     for (const t of tasks) {
-      for (const m of t.matchAll(/^\s*(?:-\s+)?(rookery_[a-z0-9_]+):/gm)) defined.add(m[1] as string)
-      for (const m of t.matchAll(/(?:register|loop_var):\s*(rookery_[a-z0-9_]+)/g))
+      for (const m of t.matchAll(/^\s*(?:-\s+)?(rookery_[A-Za-z0-9_]+):/gm)) defined.add(m[1] as string)
+      for (const m of t.matchAll(/(?:register|loop_var):\s*(rookery_[A-Za-z0-9_]+)/g))
         defined.add(m[1] as string)
     }
-    const used = new Set(tasks.flatMap((t) => [...t.matchAll(/\brookery_[a-z0-9_]+/g)].map((m) => m[0])))
+    const used = new Set(tasks.flatMap((t) => [...t.matchAll(/\brookery_[A-Za-z0-9_]+/g)].map((m) => m[0])))
     const undefinedVars = [...used].filter((v) => !defined.has(v))
     expect(undefinedVars).toEqual([])
   })
@@ -68,7 +68,7 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.10.0",
+      version: "0.11.0",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
@@ -120,7 +120,7 @@ describe("the Rookery plugin", () => {
     expect(agents?.guide).toBe("guide.md")
 
     const fields = configFieldsOf("agents")
-    expect(Object.keys(fields)).toEqual(["claude", "codex", "opencode", "pi", "gemini"])
+    expect(Object.keys(fields)).toEqual(["claude", "codex", "opencode", "pi", "gemini", "statusHooks"])
     for (const [name, desc] of Object.entries(fields)) {
       expect(desc.kind, name).toBe("bool")
       expect(typeof desc.ann?.["rookery.ui.label"]).toBe("string")
@@ -129,6 +129,7 @@ describe("the Rookery plugin", () => {
     }
     expect(fields.claude?.ann?.["rookery.ui.default"]).toBe(true)
     expect(fields.codex?.ann?.["rookery.ui.default"]).toBe(true)
+    expect(fields.statusHooks?.ann?.["rookery.ui.default"]).toBe(true)
     expect(fields).not.toHaveProperty("version")
     expect(fields).not.toHaveProperty("ref")
   })
@@ -140,7 +141,8 @@ describe("the Rookery plugin", () => {
     const uninstallTasks = read("tasks/uninstall-cli.yml")
     const combined = `${agentsTasks}\n${npmTasks}\n${verifyTasks}\n${uninstallTasks}`
 
-    for (const field of Object.keys(configFieldsOf("agents"))) {
+    // statusHooks is read by tasks/hooks.yml.
+    for (const field of Object.keys(configFieldsOf("agents")).filter((f) => f !== "statusHooks")) {
       expect(agentsTasks).toContain(`rookery_parrot_${field}`)
     }
     for (const cli of ["claude", "codex", "opencode"]) {
@@ -159,6 +161,19 @@ describe("the Rookery plugin", () => {
     expect(combined).not.toContain("OPENCODE_DISABLE_AUTOUPDATE")
     expect(verifyTasks).toContain("--version")
     expect(verifyTasks).toContain("/var/lib/parrot-agents/")
+  })
+
+  test("tasks/hooks.yml hooks only Claude Code and Codex, and only while the setting is on", () => {
+    expect(read("tasks/agents.yml")).toContain("tasks/hooks.yml")
+    const hooks = read("tasks/hooks.yml")
+    expect(hooks).toContain("rookery_parrot_statusHooks")
+    expect(hooks).toContain("rookery_parrot_claude")
+    expect(hooks).toContain("rookery_parrot_codex")
+    for (const cli of ["pi", "opencode", "gemini"]) expect(hooks).not.toContain(cli)
+    expect(hooks).toContain("runuser")
+    // The files the tasks copy are in the plugin, and the program is runnable.
+    for (const f of ["status.sh", "agent-hooks.ts"]) expect(existsSync(join(dir, "hooks", f))).toBe(true)
+    expect(statSync(join(dir, "hooks/status.sh")).mode & 0o111).not.toBe(0)
   })
 
   test("holds no credential: a feature's config is installation choices, and keys come with a sign-in", () => {

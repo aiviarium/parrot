@@ -29,9 +29,9 @@
   loop:
     - /var/cache/parrot-agents
     - /var/lib/parrot-agents
-- name: Ensure Parrot's Bun runtime is installed for npm-distributed CLIs
+# npm-distributed CLIs and the status hooks' installer run on it.
+- name: Ensure Parrot's Bun runtime is installed
   ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/bun.yml"
-  when: (rookery_parrot_pi | default(false) | bool) or (rookery_parrot_gemini | default(false) | bool)
 
 # ---- Claude Code ----
 - name: Install or update Claude Code
@@ -154,6 +154,10 @@
         - "{{ rookery_agents_local_bin }}/codex"
         - "{{ rookery_agents_local_bin }}/codex-code-mode-host"
         - "{{ rookery_agents_home }}/.codex/packages/standalone"
+
+# ---- Status hooks of Claude Code and Codex ----
+- name: Add or remove the agents' status hooks
+  ansible.builtin.include_tasks: "{{ rookery_plugin_dir }}/tasks/hooks.yml"
 
 # ---- opencode ----
 - name: Install or update opencode
