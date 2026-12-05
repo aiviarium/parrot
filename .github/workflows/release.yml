@@ -1,0 +1,135 @@
+# A tag vX.Y.Z or vX.Y.Z-rc.N publishes a release. The version is the one in rookery-plugin/plugin.json, which
+# Rookery's plugin sources read from the commit, so the tag has to equal it. Run by hand
+# (gh workflow run release.yml --ref BRANCH) it is a rehearsal: it builds everything and uploads it as a workflow
+# artifact, and creates no release and pushes no tag.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The Bun the repository's CI uses (ci.yml). It also sets the runtime that bun build --compile embeds in each binary.
+  BUN_VERSION: 1.4.3
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          version=$(jq -r .version rookery-plugin/plugin.json)
+          [ -n "$version" ] && [ "$version" != null ] || fail "rookery-plugin/plugin.json has no version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # vX.Y.Z or vX.Y.Z-rc.N, no leading zeros
+          re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+          [[ "$TAG" =~ $re ]] || fail "tag $TAG is not vX.Y.Z or vX.Y.Z-rc.N"
+          if [ -n "${BASH_REMATCH[4]}" ]; then pre=true; else pre=false; fi
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+          # The tree is the truth. A release candidate is a commit that sets plugin.json's version to X.Y.Z-rc.N.
+          [ "$TAG" = "v$version" ] ||
+            fail "the tag is $TAG, but rookery-plugin/plugin.json says $version: change plugin.json, or tag v$version"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "$TAG isn't on main"
+
+  build:
+    name: build
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      # Four binaries, release.json from the built linux/amd64 binary, and SHA256SUMS over all of them
+      # (scripts/dist.sh).
+      - name: Build
+        run: scripts/dist.sh
+      - name: The linux/amd64 binary reports the version and the commit
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          dist/parrot-linux-amd64 version
+          [ "$(dist/parrot-linux-amd64 version)" = "parrot $VERSION" ] || fail "the binary doesn't report parrot $VERSION"
+          [ "$(jq -r .commit dist/release.json)" = "$GITHUB_SHA" ] || fail "release.json names another commit than $GITHUB_SHA"
+          cat dist/release.json
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: publish
+    # Only a tag publishes. The rehearsal stops at the artifact above.
+    if: github.event_name == 'push'
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
+      - name: Notes header
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          provides=$(jq -r '.provides | to_entries | map("\(.key) \(.value)") | join(", ")' dist/release.json)
+          requires=$(jq -r '.requires | to_entries | map("\(.key) \(.value)") | join(", ")' dist/release.json)
+          {
+            echo "Parrot $TAG."
+            echo
+            echo "Provides: $provides"
+            echo "Requires: $requires"
+            echo
+            echo "Assets are raw binaries named \`parrot-<os>-<arch>\`. \`SHA256SUMS\` covers every asset, and \`release.json\` lists what this release provides and requires."
+            echo
+            echo "Verify a download with \`sha256sum -c SHA256SUMS\`, or with \`gh attestation verify FILE --repo $GITHUB_REPOSITORY\`."
+          } > notes-header.md
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          flags=()
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Parrot $TAG" \
+            --generate-notes --notes-file notes-header.md "${flags[@]}"

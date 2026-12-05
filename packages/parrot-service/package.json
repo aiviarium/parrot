@@ -1,6 +1,6 @@
 {
   "name": "@aiviarium/parrot-service",
-  "version": "0.1.0",
+  "version": "0.0.0-dev",
   "description": "The Parrot service: coding agents on one machine as a parrot.agents facet of a Sparrow node",
   "type": "module",
   "license": "MIT OR Apache-2.0",

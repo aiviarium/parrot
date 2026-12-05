@@ -8,8 +8,8 @@
     "check:credentials": "bun scripts/check-credentials.ts",
     "typecheck": "bun run --filter '@aiviarium/parrot-*' typecheck",
     "test": "bun run --filter '@aiviarium/parrot-*' test",
-    "generate": "bun run --cwd packages/parrot-api generate",
-    "generate:check": "bun run --cwd packages/parrot-api generate --check",
+    "generate": "bun run --cwd packages/parrot-api generate && bun scripts/generate-version.ts",
+    "generate:check": "bun run --cwd packages/parrot-api generate --check && bun scripts/generate-version.ts --check",
     "postinstall": "bun run --cwd deps/sparrow/packages/sparrow build"
   },
   "devDependencies": {

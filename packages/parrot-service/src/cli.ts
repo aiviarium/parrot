@@ -6,6 +6,7 @@ import { parseArgs } from "node:util"
 import { agentsDocument, agentsInterface } from "@aiviarium/parrot-api"
 import { cbor } from "@aiviarium/sparrow"
 import { DEFAULT_MAX_TURNS } from "./capacity"
+import { releaseManifest } from "./manifest"
 import type { Provider } from "./provider"
 import { builtinProviders } from "./providers"
 import { AcpProvider, acpAgent } from "./providers/acp"
@@ -22,7 +23,7 @@ const USAGE = `Usage:
   parrot serve --stdio [options]               serve to the parent process on standard input and output
   parrot interface [--hash | --ref-interfaces] write the parrot.agents interface document, its hash, or
                                                the reference hub's ref.interfaces extension holding it, as hex
-  parrot version
+  parrot version [--json]                      print the version, or the release manifest as JSON
 
 Options of serve:
   --facet NAME             the facet's name: the node's id or a name under it (default: the node's id,
@@ -68,9 +69,12 @@ async function main(argv: string[]) {
       else process.stdout.write(agentsDocument())
       return
     }
-    case "version":
-      process.stdout.write(`parrot ${VERSION} (${agentsInterface.name}@${agentsInterface.version})\n`)
+    case "version": {
+      const { values } = parseArgs({ args: rest, options: { json: { type: "boolean" } } })
+      if (values.json) process.stdout.write(`${JSON.stringify(releaseManifest(), null, 2)}\n`)
+      else process.stdout.write(`parrot ${VERSION}\n`)
       return
+    }
     case undefined:
     case "help":
     case "--help":
