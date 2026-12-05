@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.6.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.7.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.6.0` |
-| Hash | `0155345fd157172cf732988fd9f9f100626775c244aa715e4af3e1298bf0d99142` |
+| Version | `1.7.0` |
+| Hash | `0186296b2bfc6806ec51ee9b6c3e95acd5bcec1a7df1b917d3ef3051aae3272e91` |
 
 ## Methods
 
@@ -29,8 +29,8 @@ Sessions, their prompts and their history.
 | --- | --- | --- | --- | --- |
 | `Sessions.list` | 10 | [SessionQuery](#sessionquery) | list of [Session](#session) | The sessions that match. |
 | `Sessions.get` | 11 | string | [Session](#session) | One session, by id. not_found when there is none. |
-| `Sessions.start` | 12 | [StartInput](#startinput) | [Session](#session) | Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist, permission_denied when the CLI is signed in to the account of another person. |
-| `Sessions.prompt` | 13 | [PromptInput](#promptinput) | [PromptResult](#promptresult) | Sends a prompt. A stopped session starts again first, resuming where the provider can. permission_denied when the CLI is signed in to the account of another person. |
+| `Sessions.start` | 12 | [StartInput](#startinput) | [Session](#session) | Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist, permission_denied when the CLI is signed in to the account of another person, failed_precondition when the session is unattended and runs on a subscription that its owner didn't choose for it. |
+| `Sessions.prompt` | 13 | [PromptInput](#promptinput) | [PromptResult](#promptresult) | Sends a prompt. A stopped session starts again first, resuming where the provider can. A prompt that would start a turn while the provider's account already runs as many as it may is queued and starts when one ends, and the session says waiting. permission_denied when the CLI is signed in to the account of another person. |
 | `Sessions.interrupt` | 14 | string | unit | Interrupts the running turn and pauses the queue. |
 | `Sessions.configure` | 15 | [ConfigureInput](#configureinput) | [Session](#session) | Changes a session's title, model, effort, mode or labels. |
 | `Sessions.stop` | 16 | string | [Session](#session) | Stops the session's CLI. The session stays and can be prompted again. |
@@ -44,7 +44,7 @@ Sessions, their prompts and their history.
 | `Sessions.resume` | 24 | string | [Session](#session) | Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits, permission_denied when the CLI is signed in to the account of another person. |
 | `Sessions.edit` | 25 | [EditInput](#editinput) | unit | Replaces the text, attachments and context of a queued prompt, which keeps its place. failed_precondition when it was already sent, not_found when no such item exists. |
 | `Sessions.move` | 26 | [MoveInput](#moveinput) | unit | Moves a queued prompt before another queued one, or to the end. failed_precondition when it was already sent, invalid_argument when before is not a queued prompt of the session. |
-| `Sessions.promote` | 27 | [ItemRef](#itemref) | [PromptResult](#promptresult) | Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent, permission_denied when the CLI is signed in to the account of another person. |
+| `Sessions.promote` | 27 | [ItemRef](#itemref) | [PromptResult](#promptresult) | Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent, resource_exhausted when the provider's account already runs as many turns as it may, permission_denied when the CLI is signed in to the account of another person. |
 
 ### Requests
 
@@ -140,6 +140,7 @@ An agent CLI this service can run, such as Claude Code or Codex, and what it off
 | `signInMethods` | optional list of [SignInMethod](#signinmethod) | The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers, or in several ways, such as with an account or with an API key. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way. |
 | `credential` | optional [Credential](#credential) | What the CLI is signed in with, when it is ready and the service can tell. Never the credential itself. |
 | `owner` | optional string | The principal who signed in to the account the CLI is signed in with, when credential is account and the service recorded the sign-in. Only that principal can run sessions on the account; anyone else gets permission_denied. Absent for an API key, which everyone with use shares, and for an account that was signed in to outside the service. |
+| `automation` | optional [Automation](#automation) | What the provider's terms allow for unattended sessions on an account. Absent means apiKey. A client shows it before it asks an owner to run unattended on a subscription. |
 
 ### SignInInput
 
@@ -290,6 +291,9 @@ A conversation with an agent: its settings, its state and where it works. Type 8
 | `error` | optional string | Why its CLI last failed. |
 | `seq` | uint | The sequence number of its last change. Watch from it to get only what follows. |
 | `queue` | optional list of string | The user items of the queued prompts, in the order they run: the first runs next. |
+| `unattended` | optional bool | No person watches it: it was started with StartInput.unattended. |
+| `accountChosenBy` | optional string | On an unattended session that runs on a subscription: the principal who chose that, which is empty for the host's own call. Absent when it runs on an API key. |
+| `waiting` | optional bool | A prompt waits for a free turn on the provider's account: the service runs only so many turns at once on one account, and starts the rest as turns end. |
 
 ### SessionQuery
 
@@ -361,6 +365,8 @@ A new session. Type 91.
 | `prompt` | optional [Prompt](#prompt) | A first prompt, which starts the first turn. |
 | `parent` | optional string | The session that starts this one. |
 | `options` | optional map of string | Settings of the provider's own, by name. A provider ignores names it doesn't know. |
+| `unattended` | optional bool | No person watches the session, as with a schedule, a webhook or orchestration. It runs on an API key. When the CLI is signed in to an account, the start fails with failed_precondition unless accountChosen is set. |
+| `accountChosen` | optional bool | With unattended: the caller chooses to run on the subscription the CLI is signed in to. Allowed only for the account's owner, and only where Provider.automation is accountWithConsent. The choice is recorded in Session.accountChosenBy. |
 
 ### PromptInput
 
@@ -1019,3 +1025,12 @@ A queued prompt to put somewhere else in the queue. Type 166.
 | `session` | string | The session. |
 | `item` | string | The user item of the queued prompt. |
 | `before` | optional string | The user item of the queued prompt it goes before. Without one it goes to the end. |
+
+### Automation
+
+What a provider's terms allow for work that no person watches. Readers treat values they don't know as apiKey. Type 167.
+
+| Value | Means |
+| --- | --- |
+| `apiKey` | Only API keys: its terms don't give a subscription to automation. |
+| `accountWithConsent` | A subscription, when its owner chose that for work of their own. |
