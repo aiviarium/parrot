@@ -78,6 +78,15 @@ describe("the Claude Code provider", () => {
     await m.until((x) => x.synced, "synced")
     expect(m.of("user")).toEqual([])
     expect(runtime.get(s.id).state).toBe("idle")
+    // A queued prompt cannot be edited into one the CLI would refuse.
+    await runtime.prompt({ session: s.id, prompt: { text: "[[hold]]" } })
+    const queued = await runtime.prompt({ session: s.id, prompt: { text: "later" }, delivery: "queue" })
+    expect(
+      await code(
+        runtime.edit({ session: s.id, item: queued.item, prompt: { text: "later", attachments: [zip] } }),
+      ),
+    ).toContain("invalid_argument")
+    expect(runtime.get(s.id).queued).toBe(1)
   })
 
   test("a turn streams, and the session gets the CLI's id and transcript", async () => {

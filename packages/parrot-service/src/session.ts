@@ -281,7 +281,7 @@ export class SessionRuntime {
   edit(item: string, prompt: Prompt): Promise<void> {
     return this.serial(async () => {
       const q = this.queuedOf(item)
-      const payload = payloadOf(prompt)
+      const payload = acceptedBy(this.ctx.provider, prompt)
       q.payload = payload
       this.ctx.store.putQueued(this.id, { item, position: q.position, prompt: payload })
       this.patchItem(item, {
