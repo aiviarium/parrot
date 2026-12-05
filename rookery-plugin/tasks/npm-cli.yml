@@ -30,6 +30,7 @@
         mode: "0644"
     - name: "Read installed {{ rookery_agents_cli.id }} version"
       ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
         argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/{{ rookery_agents_cli.id }}", --version]
       environment:
         HOME: "{{ rookery_agents_home }}"
@@ -43,6 +44,7 @@
       register: rookery_agents_npm_latest
     - name: "Install or update {{ rookery_agents_cli.id }} with Bun as the agent"
       ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
         argv:
           - runuser
           - -u

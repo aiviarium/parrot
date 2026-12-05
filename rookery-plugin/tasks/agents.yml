@@ -39,6 +39,8 @@
   block:
     - name: Read installed Claude Code version
       ansible.builtin.command:
+        # The user may not read the apply's folder, where a command would start.
+        chdir: "{{ rookery_agents_home }}"
         argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/claude", --version]
       environment:
         HOME: "{{ rookery_agents_home }}"
@@ -61,6 +63,7 @@
             mode: "0644"
         - name: Install Claude Code as the agent
           ansible.builtin.command:
+            chdir: "{{ rookery_agents_home }}"
             argv:
               - runuser
               - -u
@@ -100,6 +103,7 @@
   block:
     - name: Read installed Codex version
       ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
         argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/codex", --version]
       environment:
         HOME: "{{ rookery_agents_home }}"
@@ -114,6 +118,7 @@
         mode: "0644"
     - name: Install or update Codex as the agent
       ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
         argv:
           - runuser
           - -u
@@ -127,6 +132,7 @@
       changed_when: false
     - name: Read Codex version after installer
       ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
         argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_local_bin }}/codex", --version]
       environment:
         HOME: "{{ rookery_agents_home }}"
@@ -165,6 +171,7 @@
   block:
     - name: Read installed opencode version
       ansible.builtin.command:
+        chdir: "{{ rookery_agents_home }}"
         argv: [runuser, -u, "{{ rookery_user }}", --, "{{ rookery_agents_home }}/.opencode/bin/opencode", --version]
       environment:
         HOME: "{{ rookery_agents_home }}"
@@ -223,6 +230,7 @@
             - "{{ rookery_agents_home }}/.opencode/bin"
         - name: Extract opencode binary as the agent
           ansible.builtin.command:
+            chdir: "{{ rookery_agents_home }}"
             argv:
               - runuser
               - -u

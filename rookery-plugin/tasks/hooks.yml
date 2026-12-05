@@ -23,6 +23,7 @@
     label: "{{ item.name }}"
 - name: Add or remove the status hooks of each agent CLI
   ansible.builtin.command:
+    chdir: "{{ rookery_agents_home }}"
     argv:
       - runuser
       - -u
@@ -34,7 +35,8 @@
       - "{{ item.id }}"
   environment:
     HOME: "{{ rookery_agents_home }}"
-    PATH: "{{ rookery_agents_local_bin }}:/usr/local/bin:/usr/bin:/bin"
+    # runuser is in /usr/sbin.
+    PATH: "{{ rookery_agents_local_bin }}:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   loop:
     - { id: claude, chosen: "{{ rookery_parrot_claude | default(true) }}" }
     - { id: codex, chosen: "{{ rookery_parrot_codex | default(true) }}" }
