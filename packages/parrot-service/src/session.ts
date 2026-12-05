@@ -589,8 +589,9 @@ export class SessionRuntime {
   private async send(payload: PromptPayload) {
     try {
       const b = await this.ensureBinding()
-      await b.send(payload)
+      // Cleared before the send: a CLI that exits while taking the prompt reports its error meanwhile.
       delete this.info.error
+      await b.send(payload)
     } catch (e) {
       // The prompts behind this one would fail the same way: they wait for a person to look at why.
       this.info.error = messageOf(e)

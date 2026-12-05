@@ -85,7 +85,8 @@ export class Runtime {
     this.workspace = o.workspace ?? workspaceOf
     // A CLI that outlived a crash would use quota and ports with nobody to hear it.
     const stale = reap(this.store.processes(), o.reapGraceMs)
-    for (const pid of stale.pids) this.log(`ended ${pid}, a CLI that the service started before it stopped`)
+    for (const p of stale.ended)
+      this.log(`ended ${p.program} (pid ${p.pid}), a CLI that the service started before it stopped`)
     for (const p of this.store.processes()) this.store.removeProcess(p.pid)
     this.reaped = stale.done
     this.release = recordProcesses({

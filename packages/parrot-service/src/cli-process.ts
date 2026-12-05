@@ -63,9 +63,12 @@ export function processIdentity(pid: number): string | undefined {
 /**
  * Ends what a crashed service left running: each recorded process whose start time is still the recorded
  * one has its process group terminated, and killed when it is still there after the grace period. Returns
- * a promise for the end of that, and the pids that were signalled.
+ * a promise for the end of that, and the processes that were signalled.
  */
-export function reap(recorded: StoredProcess[], graceMs = 3_000): { pids: number[]; done: Promise<void> } {
+export function reap(
+  recorded: StoredProcess[],
+  graceMs = 3_000,
+): { ended: StoredProcess[]; done: Promise<void> } {
   const mine = [process.pid, process.ppid]
   const stale = recorded.filter(
     (p) => p.pid > 1 && !mine.includes(p.pid) && p.identity && processIdentity(p.pid) === p.identity,
@@ -90,10 +93,14 @@ export function reap(recorded: StoredProcess[], graceMs = 3_000): { pids: number
         t.unref?.()
       })
     : Promise.resolve()
-  return { pids: stale.map((p) => p.pid), done }
+  return { ended: stale, done }
 }
 
-/** The command with the request for a parent-death signal in front, where the platform has one. */
+/**
+ * The command with the request for a parent-death signal in front, where the platform has one. Linux sends
+ * that signal when the thread that spawned the child ends, not the process, so CLIs must be spawned on the
+ * service's main thread; moving the spawning to a worker would end CLIs at random.
+ */
 function withParentDeath(command: string[]): string[] {
   const [bin] = command
   if (process.platform !== "linux" || !bin) return command

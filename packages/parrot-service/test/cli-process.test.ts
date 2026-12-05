@@ -75,7 +75,7 @@ describe("a service that starts after a crash", () => {
       expect(await within(orphan.gone, "the orphan to end")).toBe("SIGTERM")
       await within(runtime.reaped, "the reaping to finish")
       expect(store.processes()).toEqual([])
-      expect(log.some((l) => l.includes(String(orphan.pid)))).toBe(true)
+      expect(log.some((l) => l.includes(`sleep (pid ${orphan.pid})`))).toBe(true)
       await runtime.close()
     } finally {
       orphan.child.kill("SIGKILL")
