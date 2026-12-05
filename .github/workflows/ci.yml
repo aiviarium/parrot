@@ -28,7 +28,7 @@ jobs:
         with:
           go-version: stable
           cache: false
-      - run: scripts/spec-check.sh
+      - run: bash scripts/spec-check.sh
   # Which areas the change touches. Started by hand, scheduled, or with no base to
   # compare with, every area runs.
   changes:

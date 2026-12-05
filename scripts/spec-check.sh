@@ -15,5 +15,11 @@ if [ -z "$heron" ]; then
     echo "$version" > .heron/bin/version
   fi
 fi
+# heron run setup syncs the prose styles of the spec's lints, which needs
+# Vale: pinned, a CI tool, so the styles come out the same.
+if ! command -v vale >/dev/null; then
+  [ -x .heron/bin/vale ] || GOBIN="$PWD/.heron/bin" go install github.com/vale-cli/vale/v3/cmd/vale@v3.25.1
+  export PATH="$PWD/.heron/bin:$PATH"
+fi
 "$heron" run setup
 "$heron" check
