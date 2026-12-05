@@ -25,7 +25,7 @@
   "dependencies": {
     "@aiviarium/parrot-agents": "workspace:*",
     "@aiviarium/parrot-api": "workspace:*",
-    "@aiviarium/sparrow": "workspace:*"
+    "@aiviarium/sparrow": "https://github.com/aiviarium/sparrow/releases/download/v0.5.0/sparrow-0.5.0.tgz"
   },
   "devDependencies": {
     "@types/bun": "^1.3.0",

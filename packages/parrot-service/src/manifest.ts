@@ -24,7 +24,7 @@ export function releaseManifest(): ReleaseManifest {
     provides: { [agentsInterface.name]: agentsInterface.version },
     requires: {
       ...ROOKERY_REQUIRES,
-      // Sparrow's wire protocol, session.ProtocolVersion in deps/sparrow/go/session/config.go, which the TypeScript package doesn't export.
+      // Sparrow's wire protocol, session.ProtocolVersion in Sparrow's go/session/config.go, which the TypeScript package doesn't export.
       "sparrow.protocol": "^2.0.0",
     },
   }

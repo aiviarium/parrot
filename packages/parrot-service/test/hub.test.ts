@@ -1,4 +1,4 @@
-// The service as a node of the reference hub, built from deps/sparrow: it dials in with its link
+// The service as a node of the reference hub of the pinned Sparrow release (scripts/test-hub.sh): it dials in with its link
 // credential, the hub checks its facet against the interface document and forwards a person's calls with
 // their principal. scripts/test-hub.sh builds the hub and runs this file; without PARROT_SPARROW it skips.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"

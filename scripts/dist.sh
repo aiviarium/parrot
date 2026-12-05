@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the release assets into dist/: parrot-<os>-<arch> for four targets, release.json and SHA256SUMS. The
+# Builds the release assets into dist/: parrot-<os>-<arch> for four targets, the JS packages as tarballs
+# (scripts/pack-js.sh), release.json and SHA256SUMS. The
 # release workflow and its rehearsal run this same script. The version is the one in rookery-plugin/plugin.json,
 # compiled in through src/version.ts, so there is no argument for it.
 #
@@ -29,6 +30,8 @@ done
 
 # release.json is made by the built linux/amd64 binary, so the file and the binary cannot disagree.
 "$out/parrot-linux-amd64" version --json > "$out/release.json"
+
+"$root/scripts/pack-js.sh" "$out" "$(jq -r .version "$out/release.json")"
 
 # One SHA256SUMS covers every asset, release.json included.
 (cd "$out" && sha256sum -- * > SHA256SUMS)
