@@ -132,10 +132,20 @@ export class Runtime {
     )
   }
 
+  /**
+   * Whether the CLI runs on an account of a person. A credential that the service can't tell is taken as an
+   * account, as the interface says, when the provider signs in and is ready: an unknown credential of a CLI that
+   * signs in is a plan, never an API key. A provider with no sign-in has none.
+   */
+  private isAccount(provider: Provider, info: ProviderInfo): boolean {
+    if (info.credential) return info.credential === "account"
+    return !!provider.signIn && info.status === "ready"
+  }
+
   /** A provider's info, with the owner of the account it is signed in with. */
   private async described(provider: Provider): Promise<ProviderInfo> {
     const info = await provider.info()
-    const owner = info.credential === "account" ? this.owners.get(provider.id) : undefined
+    const owner = this.isAccount(provider, info) ? this.owners.get(provider.id) : undefined
     return owner ? { ...info, owner: owner.principal } : info
   }
 
@@ -148,7 +158,7 @@ export class Runtime {
   private async mustOwn(provider: Provider, principal: string): Promise<void> {
     if (!principal) return
     const info = await provider.info()
-    if (info.credential !== "account") return
+    if (!this.isAccount(provider, info)) return
     const owner = this.owners.get(provider.id)?.principal
     if (owner === principal) return
     throw new ParrotError(
@@ -161,9 +171,10 @@ export class Runtime {
 
   /** Records who finished a sign-in, or forgets the owner when the CLI no longer has an account. */
   private own(provider: Provider, info: ProviderInfo, principal: string) {
-    // Prompts queued by someone else are not sent on the new owner's account: the owner sends them on.
-    if (this.owners.get(provider.id)?.principal !== principal) this.pauseQueues(provider.id)
-    if (info.status === "ready" && info.credential === "account" && principal) {
+    // Prompts queued on the account of the last owner are not sent on the new owner's: the owner sends them on.
+    const last = this.owners.get(provider.id)?.principal
+    if (last && last !== principal) this.pauseQueues(provider.id)
+    if (info.status === "ready" && this.isAccount(provider, info) && principal) {
       const account = { provider: provider.id, principal, since: this.now() }
       this.owners.set(provider.id, account)
       this.guarded("recording an account", () => this.store.putAccount(account))
@@ -175,6 +186,7 @@ export class Runtime {
   }
 
   private disown(id: string) {
+    if (!this.owners.has(id)) return
     this.pauseQueues(id)
     if (this.owners.delete(id)) this.guarded("forgetting an account", () => this.store.removeAccount(id))
   }

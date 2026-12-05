@@ -71,9 +71,10 @@ A subscription is for the person it belongs to, so the service records who signe
 | The same | An account, and the caller is its owner | Allowed |
 | The same | An account of another person | `permission_denied`, with the owner's name and the advice to use an API key |
 | The same | An account that nobody signed in to through the service | `permission_denied`, until a manager signs out and signs in again, or sets up an API key |
+| The same | A credential of an unknown kind, on a provider that signs in | Handled as an account, like the rows above |
 | `Providers.signIn` | An account of another person | `failed_precondition` until they sign out, or the input has `replace` |
 
-A call with no principal, such as over a pipe with `parrot serve --stdio`, is the host's own and is never held to an owner. A sign-out needs `manage` and clears the owner, whoever it was. Several people on one host who each want a subscription need a service of their own for each, which runs as their own user: the service doesn't do that yet. Until then, they share an API key.
+A provider with no sign-in through the service has an owner of no kind. A call with no principal, such as over a pipe with `parrot serve --stdio`, is the host's own and is never held to an owner. A sign-out needs `manage` and clears the owner, whoever it was. Several people on one host who each want a subscription need a service of their own for each, which runs as their own user: the service doesn't do that yet. Until then, they share an API key.
 
 ### API keys
 

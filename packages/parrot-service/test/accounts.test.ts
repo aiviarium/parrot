@@ -24,11 +24,11 @@ const code = (p: Promise<unknown>) =>
 async function signIn(
   runtime: Runtime,
   principal: string,
-  o: { method: "account" | "key"; replace?: boolean },
+  o: { method?: "account" | "key"; replace?: boolean },
 ): Promise<SignInEvent | undefined> {
   let last: SignInEvent | undefined
   const stream = runtime.signIn(
-    { provider: "fake", method: o.method, ...(o.replace ? { replace: true } : {}) },
+    { provider: "fake", ...(o.method ? { method: o.method } : {}), ...(o.replace ? { replace: true } : {}) },
     new AbortController().signal,
     principal,
   )
@@ -106,6 +106,24 @@ describe("whose account a CLI runs on", () => {
   })
 })
 
+describe("a credential the service can't tell", () => {
+  test("is an account when the provider signs in: it has an owner, and others are refused", async () => {
+    const { runtime, cwd } = setup({ fake: { signedOut: true } })
+    const done = await signIn(runtime, ALICE, {})
+    expect(done).toMatchObject({ variant: "finished", value: { status: "ready", owner: ALICE } })
+    expect((done as { value: { credential?: string } }).value.credential).toBeUndefined()
+    expect(await provider(runtime)).toMatchObject({ owner: ALICE })
+    await runtime.start({ provider: "fake", cwd }, ALICE)
+    expect(await code(runtime.start({ provider: "fake", cwd }, BOB))).toBe("permission_denied")
+  })
+
+  test("is nothing to own when the provider has no sign-in", async () => {
+    const { runtime, cwd } = setup()
+    for (const who of [ALICE, BOB]) await runtime.start({ provider: "fake", cwd }, who)
+    expect((await provider(runtime)).owner).toBeUndefined()
+  })
+})
+
 describe("signing in over someone's account", () => {
   test("another manager can't overwrite it without the owner signing out or replace", async () => {
     const { runtime, cwd } = signedOut()
@@ -160,6 +178,18 @@ describe("signing in over someone's account", () => {
     await signIn(runtime, BOB, { method: "account", replace: true })
     expect(runtime.get(s.id)).toMatchObject({ queued: 1, queuePaused: true })
     expect(await code(runtime.resume(s.id, ALICE))).toBe("permission_denied")
+  })
+
+  test("the first sign-in pauses nothing, and an account that goes away pauses what waits", async () => {
+    const store = new MemoryStore()
+    const { runtime, cwd } = setup({ fake: { keySignIn: true }, store })
+    const s = await runtime.start({ provider: "fake", cwd, prompt: { text: "[[hold]]" } }, "")
+    await runtime.prompt({ session: s.id, prompt: { text: "later" }, delivery: "queue" }, "")
+    // The account has no owner yet: the first person to sign in to it takes nothing from anyone.
+    await signIn(runtime, ALICE, { method: "account" })
+    expect(runtime.get(s.id)).toMatchObject({ queued: 1, queuePaused: false })
+    await runtime.signOut("fake")
+    expect(runtime.get(s.id)).toMatchObject({ queued: 1, queuePaused: true })
   })
 
   test("a failed or cancelled sign-in changes no owner", async () => {
