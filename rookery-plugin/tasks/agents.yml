@@ -297,7 +297,7 @@
     content: "{{ {'name': rookery_agents_template.name, 'command': rookery_agents_template.command} | to_nice_json }}\n"
     mode: "0644"
   when: rookery_agents_template.enabled | bool
-  loop: &rookery_agents_templates
+  loop: &agent_templates
     - { id: claude, name: Claude Code, command: [claude], enabled: "{{ rookery_parrot_claude | default(true) }}" }
     - { id: codex, name: Codex, command: [codex, --no-daemon], enabled: "{{ rookery_parrot_codex | default(true) }}" }
   loop_control:
@@ -308,7 +308,7 @@
     path: "/etc/rookery/templates.d/parrot-{{ rookery_agents_template.id }}.json"
     state: absent
   when: not (rookery_agents_template.enabled | bool)
-  loop: *rookery_agents_templates
+  loop: *agent_templates
   loop_control:
     loop_var: rookery_agents_template
     label: "{{ rookery_agents_template.id }}"
