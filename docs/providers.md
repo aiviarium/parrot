@@ -80,11 +80,22 @@ A CLI that signs in to several things lists its ways in `signInMethods` of the p
 | --- | --- | --- |
 | `claude` | `claude auth login` for the `account` method | The page to open, and a code to paste back |
 | `codex` | For the `account` method, `codex login --device-auth`, because the browser flow of `codex login` redirects to the machine the CLI runs on | The page to open and the code to enter there; it ends once the person has entered it |
-| `pi` | `pi auth login openrouter --no-browser`, in a terminal of its own, because it refuses to run without one. The `/key` methods take an API key. Pi's sign-ins to a Claude or ChatGPT plan are not offered: they are made in Pi's own interface by the person they belong to | The page to open and the address the browser is sent to, to paste back. Signing out runs `pi auth logout` for each model provider that `pi auth check` finds ready |
-| `opencode` | Only the `/key` methods, which take an API key. The plan sign-ins of opencode, ChatGPT and GitHub Copilot among them, are not offered: they are made with `opencode auth login` in a terminal by the person they belong to | A secret to give. Signing out removes every credential `opencode auth list` shows |
+| `pi` | `pi auth login openrouter --no-browser`, in a terminal of its own, because it refuses to run without one. The `/key` methods take an API key. Pi's sign-ins to a plan are not offered | The page to open and the address the browser is sent to, to paste back. Signing out runs `pi auth logout` for each model provider that `pi auth check` finds ready |
+| `opencode` | Only the `/key` methods, which take an API key. opencode's sign-ins to a plan are not offered | A secret to give. Signing out removes every credential `opencode auth list` shows |
 | `fake` | A script, started with `--fake-sign-in`. The method `account`, or `key` for an API key | The page and a code to enter, then a code to paste back; or a secret to give |
 
 A provider that has no sign-in through the service answers `failed_precondition`; its CLI is signed in to by itself, as the account the service runs as.
+
+## Plans of a subscription
+
+A plan of a subscription, such as Claude's or ChatGPT's, is for the provider's own clients. Parrot runs Claude Code and Codex, which are those clients, on their own sign-ins. It runs Pi and opencode, which are not, on API keys and OpenRouter accounts only.
+
+| Provider | A plan found | Then |
+| --- | --- | --- |
+| `pi` | `pi auth check` says `anthropic`, `openai-codex`, `openai` or `github-copilot` holds a credential that is not an API key | `error` with the plan in `detail`, and `failed_precondition` for a session |
+| `opencode` | `opencode auth list` shows a credential that was not made with an API key | The same |
+
+A session start looks again, so a plan signed in to after the last check is found before it is used. `Providers.signOut` removes the plan, and the provider is checked again. The [provider policy](https://github.com/aiviarium/specs/blob/main/parrot/spec/providers/policy.heron.md) gives the reasons.
 
 ## The fake provider
 

@@ -64,3 +64,11 @@ export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise
     }),
   ])
 }
+
+/**
+ * What a CLI that is signed in to a plan of a subscription, which a third-party harness holds, is refused with:
+ * a plan is for the provider's own clients, and Parrot is not one.
+ */
+export function planRefusal(cli: string, plan: string): string {
+  return `${cli} is signed in to ${plan}, which Parrot doesn't run through third-party tools. Use an API key: see the provider policy`
+}

@@ -9,6 +9,7 @@ import { PiTranscript } from "@aiviarium/parrot-agents/pi-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
 import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
+import { ParrotError } from "../errors"
 import type {
   Binding,
   PromptPayload,
@@ -21,7 +22,7 @@ import type {
 } from "../provider"
 import { askKey, plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
 import { LineTail } from "../tail"
-import { headLines, older, QUIET, versionOf, within, withTimeout } from "./records"
+import { headLines, older, planRefusal, QUIET, versionOf, within, withTimeout } from "./records"
 
 export interface PiOptions {
   /** The command that runs Pi. `pi` on the PATH by default. */
@@ -66,6 +67,17 @@ const KEY_PROVIDERS = [
 
 /** The model providers the service signs in to, by account or by key. */
 const MODEL_PROVIDERS = [...new Set([...SIGN_IN_METHODS.map((m) => m.id), ...KEY_PROVIDERS.map((p) => p.id)])]
+
+/**
+ * The model providers Pi signs in to with a plan of a subscription, which Parrot never runs on: Pi's `auth check`
+ * says a credential of another kind than an API key for one of them.
+ */
+const PLAN_PROVIDERS = [
+  { id: "anthropic", plan: "a Claude plan" },
+  { id: "openai-codex", plan: "a ChatGPT plan" },
+  { id: "openai", plan: "a ChatGPT plan" },
+  { id: "github-copilot", plan: "a GitHub Copilot plan" },
+]
 
 const ALL_SIGN_IN_METHODS = [
   ...SIGN_IN_METHODS,
@@ -180,9 +192,20 @@ export class PiProvider implements Provider {
         detail:
           "Pi has no model it can use: sign in to a model provider through Providers.signIn, or run `pi auth login <provider>` as the account the service runs as, or set an API key",
       }
+    const plan = await this.plan()
+    if (plan) return { ...info, status: "error", detail: planRefusal("Pi", plan) }
     const credential = await this.credential()
     if (credential) info.credential = credential
     return info
+  }
+
+  /**
+   * The plan Pi is signed in to, when it says a model provider holds a credential that is not an API key.
+   * A Pi that gives no kind is taken as it says: the provider can't tell more.
+   */
+  private async plan(): Promise<string | undefined> {
+    const held = await Promise.all(PLAN_PROVIDERS.map(async (p) => ({ p, a: await this.authOf(p.id) })))
+    return held.find(({ a }) => a.status === "ready" && a.authType && a.authType !== "api_key")?.p.plan
   }
 
   /**
@@ -284,16 +307,22 @@ export class PiProvider implements Provider {
   }
 
   /**
-   * Signs out of the model providers the service signs in to, with Pi's own `auth logout`, for each that Pi says
+   * Signs out of the model providers the service signs in to, and of any plan Pi holds, with Pi's own `auth logout`, for each that Pi says
    * it holds a credential for. Pi has no command that lists the others, and its auth file is not read.
    */
   async signOut() {
-    for (const name of MODEL_PROVIDERS)
+    for (const name of new Set([...MODEL_PROVIDERS, ...PLAN_PROVIDERS.map((p) => p.id)]))
       if ((await this.authOf(name)).status !== "not_ready")
         await runShort([...this.command, "auth", "logout", name], this.env())
   }
 
   async start(opts: StartOptions, sink: Sink): Promise<Binding> {
+    // A plan may have been signed in to in Pi's own interface since the last probe: look again before a session.
+    const plan = await this.plan()
+    if (plan) {
+      this.refresh()
+      throw new ParrotError("failed_precondition", planRefusal("Pi", plan))
+    }
     const b = new PiBinding(this, opts, sink)
     await b.spawn()
     return b

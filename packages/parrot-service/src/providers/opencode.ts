@@ -14,6 +14,7 @@ import {
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
 import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
+import { ParrotError } from "../errors"
 import type {
   Binding,
   PromptPayload,
@@ -25,7 +26,7 @@ import type {
   StartOptions,
 } from "../provider"
 import { askKey, runLogin, runShort, type SignInFlow } from "../signin"
-import { older, versionOf, within } from "./records"
+import { older, planRefusal, versionOf, within } from "./records"
 
 export interface OpencodeOptions {
   /** The command that runs opencode. `opencode` on the PATH by default. */
@@ -172,6 +173,23 @@ const KEY_INTEGRATIONS = [
   { id: "anthropic", label: "Anthropic" },
   { id: "openai", label: "OpenAI" },
 ]
+
+const PLANS: Record<string, string> = {
+  anthropic: "a Claude plan",
+  openai: "a ChatGPT plan",
+  "github-copilot": "a GitHub Copilot plan",
+}
+
+/**
+ * The plan opencode is signed in to, when it stores a credential that was not made with an API key: opencode's
+ * sign-ins to a plan, such as ChatGPT's or GitHub Copilot's, are of this kind.
+ */
+function planOf(stored: Stored): string | undefined {
+  for (const i of stored)
+    if ((i.connections ?? []).some((c) => c.type === "credential" && c.method !== "key"))
+      return PLANS[i.id] ?? `a plan of ${i.id}`
+  return undefined
+}
 
 type Stored = { id: string; connections?: { type: string; id: string; method?: string }[] }[]
 
@@ -324,7 +342,10 @@ export class OpencodeProvider implements Provider {
     // the models, modes and commands it offers, and by a session after that: a probe never starts one.
     let connections: NonNullable<Stored[number]["connections"]>
     try {
-      connections = (await this.stored()).flatMap((i) => i.connections ?? [])
+      const stored = await this.stored()
+      const plan = planOf(stored)
+      if (plan) return { ...info, status: "error", detail: planRefusal("opencode", plan) }
+      connections = stored.flatMap((i) => i.connections ?? [])
     } catch (e) {
       return { ...info, status: "error", detail: (e as Error).message }
     }
@@ -364,6 +385,12 @@ export class OpencodeProvider implements Provider {
   }
 
   async start(opts: StartOptions, sink: Sink): Promise<Binding> {
+    // A plan may have been signed in to in opencode's own interface since the last probe: look again.
+    const plan = planOf(await this.stored())
+    if (plan) {
+      this.refresh()
+      throw new ParrotError("failed_precondition", planRefusal("opencode", plan))
+    }
     const server = await Server.start(this.command, opts.cwd, this.env()).catch((e: Error) => {
       throw new Error(`cannot start ${this.command[0]}: ${e.message}`)
     })
