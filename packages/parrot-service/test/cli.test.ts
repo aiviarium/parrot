@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test"
 import { join } from "node:path"
 import { AgentsClient, agentsDocument, agentsInterface, type Event } from "@aiviarium/parrot-api"
-import { cbor, Session } from "@aiviarium/sparrow"
+import { Session } from "@aiviarium/sparrow"
 import { spawn } from "@aiviarium/sparrow/pipe"
 import { folder, Model, within } from "./helpers"
 
@@ -85,9 +85,6 @@ describe("parrot interface", () => {
     expect(Buffer.from(doc.out).equals(Buffer.from(agentsDocument()))).toBe(true)
     const hash = await run("interface", "--hash")
     expect(new TextDecoder().decode(hash.out)).toBe(`${agentsInterface.hash}\n`)
-    const ext = await run("interface", "--ref-interfaces")
-    const list = cbor.decode(Buffer.from(new TextDecoder().decode(ext.out).trim(), "hex")) as Uint8Array[]
-    expect(Buffer.from(list[0]!).equals(Buffer.from(agentsDocument()))).toBe(true)
   })
 
   test("serve refuses to start without a place to serve", async () => {

@@ -6,7 +6,7 @@ a Sparrow facet implementing `parrot.agents`. It runs on Bun. `src/cli.ts` is th
 ```
 parrot serve --hub wss://hub.example.net/sparrow/ws --node parrot.studio --credential-file FILE
 parrot serve --stdio
-parrot interface [--hash | --ref-interfaces]
+parrot interface [--hash]
 ```
 
 ## Modules
