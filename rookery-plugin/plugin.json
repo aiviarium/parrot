@@ -6,7 +6,8 @@
   "description": "Coding agents on a host as one Sparrow service: the Parrot service, kept running beside the agent CLIs.",
   "license": "MIT OR Apache-2.0",
   "requires": {
-    "rookery": "^1.0.0"
+    "rookery": "^1.0.0",
+    "capabilities": ["plugin-releases"]
   },
   "entry": {
     "definition": "plugin.ts"

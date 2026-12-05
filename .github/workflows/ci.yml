@@ -116,6 +116,8 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
+      # The release-install test runs the plugin's tasks with Ansible, as a host does.
+      - run: pipx install ansible-core
       - run: scripts/test-rookery.sh
 
   docs:

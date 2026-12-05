@@ -6,4 +6,5 @@ export const VERSION = "0.11.1"
 /** What the release manifest requires of Rookery, from the plugin's `requires`. */
 export const ROOKERY_REQUIRES: Record<string, string> = {
   "rookery.plugin-api": "^1.0.0",
+  "rookery.capability.plugin-releases": "^1.0.0",
 }

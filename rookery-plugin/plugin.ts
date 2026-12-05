@@ -1,4 +1,4 @@
-// Parrot on a Rookery host: installs the Parrot service at the commit the admin accepted for this plugin's
+// Parrot on a Rookery host: installs the Parrot service from the release the admin accepted for this plugin's
 // source, and has rookeryd keep it running as the agent account, with its facet published under the host's node
 // as host.<id>.svc.parrot.service.parrot.
 import { definePlugin, feature, type Migrate, t, ui } from "@rookery/sdk"
@@ -20,7 +20,7 @@ export default definePlugin({
       description:
         "The Parrot service: coding agents on this host, started and followed through one Sparrow facet.",
       hostTypes: ["workstation", "nest"],
-      packages: ["ca-certificates", "git", "unzip"],
+      packages: ["ca-certificates"],
       tasks: "tasks/service.yml",
       guide: "guide.md",
       config: t.struct({
@@ -37,12 +37,7 @@ export default definePlugin({
       }),
       // One command for every host: the service reads the feature's config from ROOKERY_CONFIG.
       service: {
-        command: [
-          "/usr/local/lib/parrot/bun",
-          "/opt/parrot/packages/parrot-service/src/cli.ts",
-          "serve",
-          "--stdio",
-        ],
+        command: ["/usr/local/lib/parrot/parrot", "serve", "--stdio"],
         facets: ["parrot"],
       },
     }),

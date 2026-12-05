@@ -12,11 +12,11 @@ shows each session to clients as one Sparrow facet, `parrot.agents`. You don't
 start it: Rookery runs it as `{{ rookery_user }}` and starts it again if it
 ends.
 
-- The program: Parrot's `cli.ts` in `/opt/parrot`, run with Bun,
-  `/usr/local/lib/parrot/bun`. Rookery starts it with the feature's config in
+- The program: the `parrot` binary of a Parrot release, `/usr/local/lib/parrot/parrot`,
+  checked against the release's SHA-256. Rookery starts it with the feature's config in
   `ROOKERY_CONFIG`.
-- Version: the commit of the Parrot repository that was accepted for this plugin's source in
-  Rookery, `{{ rookery_plugin_source_commit | default('unknown') }}`. A newer commit reaches
+- Version: the release of the Parrot repository that was accepted for this plugin's source in
+  Rookery, `{{ rookery_plugin_source_version | default('unknown') }}`. A newer release reaches
   the host once an admin accepts it for the source and applies.
 - Sessions are kept in `~/.local/state/parrot/parrot.db`.
 - Its facet is `host.<id>.svc.parrot.service.parrot`, and Rookery's grants for
