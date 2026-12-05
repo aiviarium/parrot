@@ -174,6 +174,13 @@ export class SessionRuntime {
     })
   }
 
+  /** Holds what waits in the queue until a person sends it on, as an interrupt does. */
+  pauseQueue() {
+    if (!this.queue.length || this.info.queuePaused) return
+    this.info.queuePaused = true
+    this.refresh()
+  }
+
   interrupt(): Promise<void> {
     return this.serial(async () => {
       if (!this.current) return

@@ -44,6 +44,14 @@ export interface StoredProcess {
   program: string
 }
 
+/** Who signed in to the account a provider's CLI is signed in with. */
+export interface StoredAccount {
+  provider: string
+  /** The principal that finished the sign-in. */
+  principal: string
+  since: Date
+}
+
 export interface Store {
   sessions(): Session[]
   putSession(session: Session): void
@@ -67,6 +75,10 @@ export interface Store {
   /** Records a CLI. A store that keeps anything has written it when this returns, as the CLI may outlive a crash. */
   putProcess(process: StoredProcess): void
   removeProcess(pid: number): void
+  /** The accounts that people signed in to through the service, one for each provider. */
+  accounts(): StoredAccount[]
+  putAccount(account: StoredAccount): void
+  removeAccount(provider: string): void
   close(): void
 }
 
@@ -79,6 +91,7 @@ export class MemoryStore implements Store {
   private readonly requestsBy = new Map<string, Map<string, StoredRequest>>()
   private readonly prunedBy = new Map<string, number>()
   private readonly running = new Map<number, StoredProcess>()
+  private readonly owned = new Map<string, StoredAccount>()
 
   sessions() {
     return [...this.all.values()].map((s) => structuredClone(s))
@@ -143,6 +156,15 @@ export class MemoryStore implements Store {
   }
   removeProcess(pid: number) {
     this.running.delete(pid)
+  }
+  accounts() {
+    return [...this.owned.values()].map((a) => ({ ...a }))
+  }
+  putAccount(account: StoredAccount) {
+    this.owned.set(account.provider, { ...account })
+  }
+  removeAccount(provider: string) {
+    this.owned.delete(provider)
   }
   close() {}
 

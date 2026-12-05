@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.5.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.6.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.5.0` |
-| Hash | `01bb9acd832f120c4f38a7699dfe6395a750fc0ced82149e268931a3ed62040b0b` |
+| Version | `1.6.0` |
+| Hash | `0155345fd157172cf732988fd9f9f100626775c244aa715e4af3e1298bf0d99142` |
 
 ## Methods
 
@@ -17,7 +17,7 @@ The agent CLIs this service can run.
 | Method | ID | Input | Output | Does |
 | --- | --- | --- | --- | --- |
 | `Providers.list` | 0 | unit | list of [Provider](#provider) | Every provider, with its status, models, efforts, modes and features. |
-| `Providers.signIn` | 1 | [SignInInput](#signininput) | stream of [SignInEvent](#signinevent) | Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service, or the method is missing or unknown. Needs manage: it changes which account the machine's CLI uses, for everyone on the host. |
+| `Providers.signIn` | 1 | [SignInInput](#signininput) | stream of [SignInEvent](#signinevent) | Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service, or the method is missing or unknown, and when the CLI is signed in to the account of another person, until they sign out or the input has replace. A finished sign-in with an account makes the caller the account's owner. Needs manage: it changes which account the machine's CLI uses, for everyone on the host. |
 | `Providers.answerSignIn` | 2 | [SignInAnswer](#signinanswer) | unit | Gives a sign-in step the code a person pasted. failed_precondition when the provider has no such step open, invalid_argument when the code is empty. Needs manage. |
 | `Providers.signOut` | 3 | string | [Provider](#provider) | Signs the CLI out, of everything it was signed in to through its signInMethods, and answers the provider with its new status. failed_precondition when the provider has no sign-out through the service. Needs manage: it changes which account the machine's CLI uses, for everyone on the host. |
 
@@ -29,8 +29,8 @@ Sessions, their prompts and their history.
 | --- | --- | --- | --- | --- |
 | `Sessions.list` | 10 | [SessionQuery](#sessionquery) | list of [Session](#session) | The sessions that match. |
 | `Sessions.get` | 11 | string | [Session](#session) | One session, by id. not_found when there is none. |
-| `Sessions.start` | 12 | [StartInput](#startinput) | [Session](#session) | Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist. |
-| `Sessions.prompt` | 13 | [PromptInput](#promptinput) | [PromptResult](#promptresult) | Sends a prompt. A stopped session starts again first, resuming where the provider can. |
+| `Sessions.start` | 12 | [StartInput](#startinput) | [Session](#session) | Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist, permission_denied when the CLI is signed in to the account of another person. |
+| `Sessions.prompt` | 13 | [PromptInput](#promptinput) | [PromptResult](#promptresult) | Sends a prompt. A stopped session starts again first, resuming where the provider can. permission_denied when the CLI is signed in to the account of another person. |
 | `Sessions.interrupt` | 14 | string | unit | Interrupts the running turn and pauses the queue. |
 | `Sessions.configure` | 15 | [ConfigureInput](#configureinput) | [Session](#session) | Changes a session's title, model, effort, mode or labels. |
 | `Sessions.stop` | 16 | string | [Session](#session) | Stops the session's CLI. The session stays and can be prompted again. |
@@ -41,10 +41,10 @@ Sessions, their prompts and their history.
 | `Sessions.unqueue` | 21 | [ItemRef](#itemref) | unit | Takes a queued prompt out of the queue. failed_precondition when it was already sent. |
 | `Sessions.discover` | 22 | [DiscoverQuery](#discoverquery) | list of [Discovered](#discovered) | Sessions the providers recorded, those started outside Parrot among them. |
 | `Sessions.attach` | 23 | [AttachInput](#attachinput) | [Session](#session) | Attaches a recorded session: its history comes from its transcript, and a prompt resumes it. Attaching it again returns the same session. |
-| `Sessions.resume` | 24 | string | [Session](#session) | Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits. |
+| `Sessions.resume` | 24 | string | [Session](#session) | Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits, permission_denied when the CLI is signed in to the account of another person. |
 | `Sessions.edit` | 25 | [EditInput](#editinput) | unit | Replaces the text, attachments and context of a queued prompt, which keeps its place. failed_precondition when it was already sent, not_found when no such item exists. |
 | `Sessions.move` | 26 | [MoveInput](#moveinput) | unit | Moves a queued prompt before another queued one, or to the end. failed_precondition when it was already sent, invalid_argument when before is not a queued prompt of the session. |
-| `Sessions.promote` | 27 | [ItemRef](#itemref) | [PromptResult](#promptresult) | Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent. |
+| `Sessions.promote` | 27 | [ItemRef](#itemref) | [PromptResult](#promptresult) | Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent, permission_denied when the CLI is signed in to the account of another person. |
 
 ### Requests
 
@@ -139,6 +139,7 @@ An agent CLI this service can run, such as Claude Code or Codex, and what it off
 | `commands` | list of [Command](#command) | Its slash commands and skills, as far as it reports them before a session. |
 | `signInMethods` | optional list of [SignInMethod](#signinmethod) | The ways to sign in to its CLI through Providers.signIn, for a CLI that signs in to several things, such as Pi to each of its model providers, or in several ways, such as with an account or with an API key. A client shows them before it starts a sign-in, and SignInInput.method names one. Absent when there is only one way. |
 | `credential` | optional [Credential](#credential) | What the CLI is signed in with, when it is ready and the service can tell. Never the credential itself. |
+| `owner` | optional string | The principal who signed in to the account the CLI is signed in with, when credential is account and the service recorded the sign-in. Only that principal can run sessions on the account; anyone else gets permission_denied. Absent for an API key, which everyone with use shares, and for an account that was signed in to outside the service. |
 
 ### SignInInput
 
@@ -148,6 +149,7 @@ Which provider to sign in to, and how. Type 70.
 | --- | --- | --- |
 | `provider` | string | The provider's id, as Providers.list names it. |
 | `method` | optional string | The way to sign in, one of the provider's signInMethods. Required when the provider lists some, and failed_precondition when it names none the provider has. |
+| `replace` | optional bool | Signs in over the account of another person, whom Provider.owner names, instead of failing with failed_precondition until they sign out. Only a caller with manage can sign in at all, so this is a deliberate act of a manager. |
 
 ### SignInStep
 

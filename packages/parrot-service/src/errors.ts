@@ -2,6 +2,7 @@
 // are, and the runtime stays usable without a Sparrow session.
 export type ErrorCode =
   | "not_found"
+  | "permission_denied"
   | "invalid_argument"
   | "failed_precondition"
   | "unimplemented"

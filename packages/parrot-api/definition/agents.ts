@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.5.0"
+export const VERSION = "1.6.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -112,6 +112,11 @@ export function agents(): Builder {
       "credential",
       credential,
       "What the CLI is signed in with, when it is ready and the service can tell. Never the credential itself.",
+    ),
+    O(
+      "owner",
+      T.string,
+      "The principal who signed in to the account the CLI is signed in with, when credential is account and the service recorded the sign-in. Only that principal can run sessions on the account; anyone else gets permission_denied. Absent for an API key, which everyone with use shares, and for an account that was signed in to outside the service.",
     ),
   )
 
@@ -730,6 +735,11 @@ export function agents(): Builder {
       T.string,
       "The way to sign in, one of the provider's signInMethods. Required when the provider lists some, and failed_precondition when it names none the provider has.",
     ),
+    O(
+      "replace",
+      T.bool,
+      "Signs in over the account of another person, whom Provider.owner names, instead of failing with failed_precondition until they sign out. Only a caller with manage can sign in at all, so this is a deliberate act of a manager.",
+    ),
   )
   const signInStep = b.struct(
     71,
@@ -890,7 +900,7 @@ export function agents(): Builder {
       "signIn",
       signInInput,
       stream(signInEvent),
-      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service, or the method is missing or unknown. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
+      "Signs in to a provider's CLI as the account the service runs as, outside any session. It sends each step a person has to do, a URL to open, a code to enter there or to paste back, and ends with finished, the provider with its new status. A failed sign-in ends with failed_precondition and what the CLI said. Ending the call cancels it. A provider that is already signing in starts again. failed_precondition when the provider has no sign-in through the service, or the method is missing or unknown, and when the CLI is signed in to the account of another person, until they sign out or the input has replace. A finished sign-in with an account makes the caller the account's owner. Needs manage: it changes which account the machine's CLI uses, for everyone on the host.",
       { level: "manage" },
     )
     .method(
@@ -920,14 +930,14 @@ export function agents(): Builder {
       "start",
       startInput,
       session,
-      "Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist.",
+      "Starts a session: its CLI, and its first turn when a prompt is given. failed_precondition when the provider is not ready, invalid_argument when the folder does not exist, permission_denied when the CLI is signed in to the account of another person.",
     )
     .method(
       13,
       "prompt",
       promptInput,
       promptResult,
-      "Sends a prompt. A stopped session starts again first, resuming where the provider can.",
+      "Sends a prompt. A stopped session starts again first, resuming where the provider can. permission_denied when the CLI is signed in to the account of another person.",
     )
     .method(14, "interrupt", T.string, T.unit, "Interrupts the running turn and pauses the queue.")
     .method(
@@ -993,7 +1003,7 @@ export function agents(): Builder {
       "resume",
       T.string,
       session,
-      "Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits.",
+      "Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits, permission_denied when the CLI is signed in to the account of another person.",
     )
     .method(
       25,
@@ -1014,7 +1024,7 @@ export function agents(): Builder {
       "promote",
       itemRef,
       promptResult,
-      "Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent.",
+      "Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent, permission_denied when the CLI is signed in to the account of another person.",
     )
 
   b.service(2, "Requests", "What agents ask people.")
