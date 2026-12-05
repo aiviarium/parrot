@@ -16,7 +16,7 @@ A Parrot service runs on one machine and serves the coding agents there as one S
 
 ## The service and its facet
 
-A service publishes its facet in the Sparrow handshake, as every node does, and answers the calls the hub forwards. The facet's `implements` names the hash of the interface document, so a client finds every Parrot service by that hash, one for each machine. `@aiviarium/parrot-api` has `agentsFacets` for that.
+A service publishes its facet in the Sparrow handshake, as every node does, and answers the calls the hub forwards. The facet's `implements` names the hash of the interface document, and a client finds every Parrot service by that hash, one for each machine. That includes a service a minor version older or newer. `@aiviarium/parrot-api` has `findAgents` for that. It also reports what to tell the person when a service is too old or of another major version.
 
 The hub checks the facet against the interface document before it lists it, and forwards each call with the caller's principal. The service records who started a session and who answered a request. Who may call the facet at all is the hub's grants on it.
 

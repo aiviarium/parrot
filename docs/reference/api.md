@@ -1,6 +1,6 @@
 # The API package
 
-`@aiviarium/parrot-api` is what a client of Parrot depends on. It has the types of every value of `parrot.agents@1`, the interface document and a typed client. It has no runtime dependencies and works with any Sparrow session, such as one of `@aiviarium/sparrow`.
+`@aiviarium/parrot-api` is what a client of Parrot depends on. It has the types of every value of `parrot.agents@1`, the interface document and a typed client. It depends only on `@aiviarium/sparrow`, for matching versions, and works with any Sparrow session.
 
 ## Exports
 
@@ -9,7 +9,9 @@
 | `Session`, `Item`, `Event`, `Request` and every other type | The interface's types, as the Sparrow codec holds their values |
 | `Methods` | Every method by `Service.method`, with its input, output and shape |
 | `AgentsClient` | A typed client of one facet: `call` for unary methods, `stream` for streams |
-| `agentsFacets(schema)` | The facets of a schema that implement the interface, one for each machine with a Parrot service |
+| `findAgents(schema)` | The facets of a schema that implement `parrot.agents` in this package's major version, even one minor version older or newer, and the problems: an older minor version, another major version, or no service |
+| `agentsFacets(schema)` | The facets of `findAgents`, without its problems |
+| `agentsKnown` | The documents in `interfaces/`, by name, version and hash |
 | `agentsInterface` | The interface's name, version, hash and methods, and its document as base64 |
 | `agentsHash`, `agentsDocument()` | The hash a facet's `implements` holds, and the document as bytes |
 | `interfaces/parrot.agents@<version>.cbor` | Every published document, for a hub that checks `implements` claims |

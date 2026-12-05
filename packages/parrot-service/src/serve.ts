@@ -5,6 +5,8 @@
 //   the node's id, and the session comes back with backoff whenever it ends.
 // - On standard input and output, to a parent process that started the service and relays its facet, such
 //   as a host daemon that publishes it under its own node. The session lasts as long as the process.
+
+import { agentsDocument } from "@aiviarium/parrot-api"
 import {
   type CloseInfo,
   type Conn,
@@ -23,7 +25,10 @@ export { VERSION }
 
 function options(facet: string, runtime: Runtime) {
   return {
-    schema: makeSchema(facet, VERSION, [parrotFacet(facet)]),
+    schema: makeSchema(facet, VERSION, [parrotFacet(facet)], {
+      // A hub checks the facet's `implements` against this document, which it may not hold yet.
+      "sparrow.interfaceDocuments": [agentsDocument()],
+    }),
     handlers: parrotHandlers(facet, runtime),
   }
 }

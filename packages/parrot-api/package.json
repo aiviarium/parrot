@@ -23,8 +23,10 @@
     "typecheck": "tsc -p .",
     "test": "bun test"
   },
+  "dependencies": {
+    "@aiviarium/sparrow": "workspace:*"
+  },
   "devDependencies": {
-    "@aiviarium/sparrow": "workspace:*",
     "@types/bun": "^1.3.0",
     "typescript": "7.0.2"
   }

@@ -4,8 +4,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { AgentsClient, agentsDocument, agentsFacets, type Event } from "@aiviarium/parrot-api"
-import { cbor, connectWebSocket, Session } from "@aiviarium/sparrow"
+import { AgentsClient, agentsFacets, type Event } from "@aiviarium/parrot-api"
+import { connectWebSocket, Session } from "@aiviarium/sparrow"
 import { DEADLINE_MS, folder, Model, within } from "./helpers"
 
 const SPARROW = process.env.PARROT_SPARROW
@@ -79,8 +79,7 @@ describe.skipIf(!SPARROW)("on the reference hub", () => {
       doc,
       JSON.stringify({
         nodes: { [NODE]: { link: { credential: "parrot-link" } } },
-        policy: [["user:alice", NODE, "use"]],
-        extensions: { "ref.interfaces": Buffer.from(cbor.encode([agentsDocument()])).toString("hex") },
+        grants: [{ principal: "user:alice", target: NODE, level: "use" }],
       }),
     )
     await run([...admin, "commit", doc])
