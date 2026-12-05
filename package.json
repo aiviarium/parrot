@@ -5,6 +5,7 @@
   "workspaces": ["packages/*", "deps/sparrow/packages/sparrow"],
   "scripts": {
     "check": "biome check packages",
+    "check:credentials": "bun scripts/check-credentials.ts",
     "typecheck": "bun run --filter '@aiviarium/parrot-*' typecheck",
     "test": "bun run --filter '@aiviarium/parrot-*' test",
     "generate": "bun run --cwd packages/parrot-api generate",

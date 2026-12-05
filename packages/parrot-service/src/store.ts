@@ -50,6 +50,11 @@ export interface StoredAccount {
   /** The principal that finished the sign-in. */
   principal: string
   since: Date
+  /**
+   * A digest of the account identity the CLI's own status reported at the sign-in, when it reports one. The
+   * account counts as nobody's once the status reports another.
+   */
+  identity?: string
 }
 
 export interface Store {

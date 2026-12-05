@@ -158,8 +158,24 @@ export class Runtime {
   /** A provider's info, with the owner of the account it is signed in with. */
   private async described(provider: Provider): Promise<ProviderInfo> {
     const info = await provider.info()
-    const owner = this.isAccount(provider, info) ? this.owners.get(provider.id) : undefined
+    const owner = await this.ownerOf(provider, info)
     return owner ? { ...info, owner: owner.principal } : info
+  }
+
+  /**
+   * Who owns the account the CLI is signed in with now. The record is bound to the identity the CLI's own status
+   * reported when the owner signed in: when the status reports another, someone signed the CLI in again outside
+   * the service, and the account is nobody's until a manager signs in through the service.
+   */
+  private async ownerOf(provider: Provider, info: ProviderInfo): Promise<StoredAccount | undefined> {
+    if (!this.isAccount(provider, info)) return undefined
+    const record = this.owners.get(provider.id)
+    if (!record) return undefined
+    if (record.identity) {
+      const now = await provider.identity?.().catch(() => undefined)
+      if (now !== undefined && now !== record.identity) return undefined
+    }
+    return record
   }
 
   /**
@@ -172,13 +188,13 @@ export class Runtime {
     if (!principal) return
     const info = await provider.info()
     if (!this.isAccount(provider, info)) return
-    const owner = this.owners.get(provider.id)?.principal
+    const owner = (await this.ownerOf(provider, info))?.principal
     if (owner === principal) return
     throw new ParrotError(
       "permission_denied",
       owner
         ? `${info.label} on this machine is signed in to the subscription of ${owner}, and a subscription is for the person it belongs to: ask a manager to set up an API key, and use that`
-        : `${info.label} on this machine is signed in to a subscription that nobody signed in to through this service, so it can't tell whose it is: ask a manager to sign out and sign in again, or to set up an API key, and use that`,
+        : `${info.label} on this machine is signed in to a subscription that nobody signed in to through this service${this.owners.has(provider.id) ? ", or that someone signed in to again outside it" : ""}, so it can't tell whose it is: ask a manager to sign out and sign in again, or to set up an API key, and use that`,
     )
   }
 
@@ -232,7 +248,7 @@ export class Runtime {
   }
 
   /** Records who finished a sign-in, or forgets the owner when the CLI no longer has an account. */
-  private own(provider: Provider, info: ProviderInfo, principal: string) {
+  private async own(provider: Provider, info: ProviderInfo, principal: string) {
     // Prompts queued on the account of the last owner are not sent on the new owner's: the owner sends them on.
     const last = this.owners.get(provider.id)?.principal
     if (last && last !== principal) this.pauseQueues(provider.id)
@@ -242,7 +258,13 @@ export class Runtime {
         if (s.info.provider === provider.id && s.info.unattended && s.info.accountChosenBy === undefined)
           s.pauseQueue()
     if (info.status === "ready" && this.isAccount(provider, info) && principal) {
-      const account = { provider: provider.id, principal, since: this.now() }
+      const identity = await provider.identity?.().catch(() => undefined)
+      const account = {
+        provider: provider.id,
+        principal,
+        since: this.now(),
+        ...(identity ? { identity } : {}),
+      }
       this.owners.set(provider.id, account)
       this.guarded("recording an account", () => this.store.putAccount(account))
     } else this.disown(provider.id)
@@ -327,7 +349,7 @@ export class Runtime {
         await provider.signIn!(flow, active.abort.signal, input.method)
         provider.refresh?.()
         const info = await provider.info()
-        this.own(provider, info, principal)
+        await this.own(provider, info, principal)
         channel.push({ variant: "finished", value: await this.described(provider) })
         channel.end()
       } catch (e) {

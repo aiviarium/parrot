@@ -42,7 +42,7 @@ CREATE TABLE IF NOT EXISTS processes (
   pid INTEGER PRIMARY KEY, identity TEXT NOT NULL, program TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS accounts (
-  provider TEXT PRIMARY KEY, principal TEXT NOT NULL, since INTEGER NOT NULL
+  provider TEXT PRIMARY KEY, principal TEXT NOT NULL, since INTEGER NOT NULL, identity TEXT
 );
 `
 
@@ -77,6 +77,14 @@ export class SqliteStore implements Store {
     this.db.exec(`PRAGMA busy_timeout = ${Math.trunc(options.busyTimeoutMs ?? 5_000)};`)
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
     this.db.exec(SCHEMA)
+    // A database from before the identity of an account was kept has the table without its column.
+    if (
+      !this.db
+        .query<{ name: string }, []>("PRAGMA table_info(accounts)")
+        .all()
+        .some((c) => c.name === "identity")
+    )
+      this.db.exec("ALTER TABLE accounts ADD COLUMN identity TEXT")
   }
 
   sessions(): Session[] {
@@ -253,18 +261,23 @@ export class SqliteStore implements Store {
   accounts(): StoredAccount[] {
     this.flush()
     return this.db
-      .query<{ provider: string; principal: string; since: number }, []>(
-        "SELECT provider, principal, since FROM accounts ORDER BY provider",
+      .query<{ provider: string; principal: string; since: number; identity: string | null }, []>(
+        "SELECT provider, principal, since, identity FROM accounts ORDER BY provider",
       )
       .all()
-      .map((a) => ({ provider: a.provider, principal: a.principal, since: new Date(a.since) }))
+      .map((a) => ({
+        provider: a.provider,
+        principal: a.principal,
+        since: new Date(a.since),
+        ...(a.identity ? { identity: a.identity } : {}),
+      }))
   }
 
   putAccount(account: StoredAccount) {
     this.write(`a\0${account.provider}`, () =>
       this.db.run(
-        "INSERT INTO accounts (provider, principal, since) VALUES (?, ?, ?) ON CONFLICT (provider) DO UPDATE SET principal = excluded.principal, since = excluded.since",
-        [account.provider, account.principal, account.since.getTime()],
+        "INSERT INTO accounts (provider, principal, since, identity) VALUES (?, ?, ?, ?) ON CONFLICT (provider) DO UPDATE SET principal = excluded.principal, since = excluded.since, identity = excluded.identity",
+        [account.provider, account.principal, account.since.getTime(), account.identity ?? null],
       ),
     )
     // Who may use an account is not left to the next tick.
