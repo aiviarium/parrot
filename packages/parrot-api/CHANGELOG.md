@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.1
+
+- `Source.terminal` says that no provider sets it. Nothing else changed.
+
 ## 1.7.0
 
 - Unattended work. `StartInput.unattended`, optional, marks a session that no person watches. It runs on an API key: with the CLI signed in to an account, the start fails with `failed_precondition` unless `StartInput.accountChosen` is set, which only the account's owner can do and only where `Provider.automation`, optional, says `accountWithConsent`. `Session.unattended` and `Session.accountChosenBy`, optional, record it. Type `Automation`.

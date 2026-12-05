@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.7.0"
+export const VERSION = "1.7.1"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -430,7 +430,7 @@ export function agents(): Builder {
     "Where an item's content came from.",
     E(192, "native", "The CLI's own protocol."),
     E(193, "transcript", "The CLI's transcript file."),
-    E(194, "terminal", "The CLI's terminal screen."),
+    E(194, "terminal", "The CLI's terminal screen. No provider sets it."),
     E(195, "runtime", "This service."),
   )
   const stepStatus = b.enum(

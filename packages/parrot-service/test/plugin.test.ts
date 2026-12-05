@@ -202,18 +202,6 @@ describe("the Rookery plugin", () => {
       expect(match).toBe(".codex/packages/standalone")
     }
   })
-
-  test("ships terminal profiles for installed CLIs not already built into Rookery", () => {
-    const profiles = agents?.terminalProfiles ?? []
-    expect(profiles).toEqual(["tui/opencode.yaml", "tui/pi.yaml", "tui/gemini.yaml"])
-    for (const file of profiles) {
-      expect(existsSync(join(dir, file))).toBe(true)
-      const content = read(file)
-      expect(content).toContain("profile:")
-      expect(content).toContain("match:")
-    }
-    expect(profiles.some((p) => p.includes("claude") || p.includes("codex"))).toBe(false)
-  })
 })
 
 describe("the plugin's migrate", () => {

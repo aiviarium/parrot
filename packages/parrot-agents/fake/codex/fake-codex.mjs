@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A fake Codex for tests. `fake-codex.mjs app-server` speaks the app-server protocol over stdio (the shapes
-// CLI 0.167.1 sends, see ../../src/codex.ts); without `app-server` it draws a terminal UI close to the real one
-// (see ./tui.mjs) that the `codex` TUI profile reads, and writes a rollout file a terminal driver can follow.
+// CLI 0.167.1 sends, see ../../src/codex.ts); without it, it prints that it has no terminal UI and exits with
+// status 2.
 // It does what the message says, so tests are deterministic and need no model.
 // Plain Node (18+, no dependencies).
 //
@@ -30,8 +30,6 @@
 //   [[recall]]                     says what was said before in this thread (to test resume)
 //   [[crash]]                      exits with status 3 in the middle of the turn
 //   [[fail:Overloaded]]            ends the turn as failed
-//   [[dialog:Pick a theme|Dark|Light]]  (terminal UI only) a dialog no profile rule knows
-//   [[garble:3000]]                (terminal UI only) a screen no profile state matches, for 3 s
 import { execSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
@@ -808,4 +806,7 @@ else if (args[0] === "logout") {
     process.stderr.write("API key configured - sk-made-***-fake\n")
   else process.stderr.write("Logged in using ChatGPT\n")
 } else if (args[0] === "app-server") appServer()
-else import("./tui.mjs").then((m) => m.tui(args))
+else {
+  process.stderr.write("the fake has no terminal UI\n")
+  process.exit(2)
+}

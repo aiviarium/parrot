@@ -76,35 +76,7 @@ The CLIs track their latest releases rather than a pinned version:
 - On each apply, every enabled CLI installs at its vendor's latest release or updates to it, verifying the checksums the vendor publishes. Disabling a CLI uninstalls it on the next apply.
 - Between applies, each CLI's built-in updater stays enabled.
 
-The feature also brings terminal profiles for `opencode`, `pi` and `gemini` in `/etc/rookery/tui.d`, beside Rookery's built-in profiles for Claude Code and Codex.
-
 Install puts the binaries in place without credentials. Sign each CLI in as the agent account after the apply, before starting sessions with it: a client does that through `Providers.signIn`, with an account or an API key. See [Signing in](providers.md#signing-in).
-
-## Agents in terminals
-
-Some agent CLIs have no protocol to speak, only a screen. The `terminal` provider runs one in a terminal of the host and reads the screen through Rookery:
-
-```bash
-parrot serve --stdio --terminal claude-tui=claude
-```
-
-The Rookery plugin offers no such agent by itself. The provider needs a terminal profile on the host for the program, such as the ones Rookery has for Claude Code and Codex. A feature of any plugin can add one with `terminalProfiles`. Rookery's page on terminal profiles says how to write one.
-
-| Part | Does |
-| --- | --- |
-| Terminal | `Terminals.run` starts the program in the session's folder, as the agent account |
-| Label | The terminal has the label `parrot.session=<the session's id>`, so a client that lists the host's sessions finds the agent's terminal |
-| Prompt | Once the profile's `idle` state holds, `Terminals.act` runs its `submit` action, or `submit-paste` for a prompt of several lines. The host calls an agent idle as soon as its output stops, which is also true while it starts and the profile has not read its prompt yet, so the provider waits for the profile's state. It fails with the state the profile reads if the prompt does not show within a minute |
-| State | The host's agent state for the terminal is the session's: `working` is a running turn, and `idle` for a moment ends it |
-| Dialogs | A terminal blocked on a permission becomes an approval, and one blocked on a question becomes a question with the dialog's options. Answering runs the profile's `approve`, `deny` or `choose` action. A dialog answered in the terminal withdraws the request |
-| Interrupt | `Terminals.interrupt` presses the program's stop key, and the turn ends interrupted |
-| End | Stopping the session closes the terminal. When the program exits, the session ends with its exit code |
-
-The conversation stays in the terminal. The session shows when the agent works, what it asks and when it stops, and a notice says where the rest is. A turn that a person starts by typing in the terminal is a turn of the session too.
-
-If no profile recognises the program, it fails to start, and the provider is `missing` while the host has no profile for it. A turn is over once the agent has been idle for a moment, because a profile's `idle` can hold between two steps of the agent's work.
-
-The provider works only for a service that rookeryd started: it reaches the host's terminals on the same session as its own facet, through the host named in `ROOKERY_NODE`. On a node of its own the option is refused.
 
 ## A node of its own
 

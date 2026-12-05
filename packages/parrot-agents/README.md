@@ -40,8 +40,8 @@ Node scripts for Node 18 or later, and they don't import any package.
 
 | File | Replaces |
 | --- | --- |
-| `fake/claude/fake-claude.mjs` | Claude Code, with stream-json for `-p` and a terminal UI without it |
-| `fake/codex/fake-codex.mjs` | Codex: `app-server`, or a terminal UI and rollout file |
+| `fake/claude/fake-claude.mjs` | Claude Code, with stream-json for `-p` |
+| `fake/codex/fake-codex.mjs` | Codex: `app-server` |
 | `fake/fake-acp.mjs` | An ACP agent |
 | `fake/fake-pi.mjs` | Pi in RPC mode, with session files |
 | `fake/fake-opencode.mjs` | `opencode serve`: the v2 routes, basic auth and the event stream |
@@ -54,12 +54,6 @@ outside them is ignored:
 ```
 
 Without a directive the answer is `You said: <message>`. The file headers list every directive.
-
-## Fake terminal UIs
-
-`fake/claude/tui.mjs` and `fake/codex/tui.mjs` draw the screens of the CLIs' terminal UIs, for tests of
-terminal control. The TUI profiles that read them, and the casts they were drawn after, are at the tag
-`rust-final`.
 
 ## Development
 

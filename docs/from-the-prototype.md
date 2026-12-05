@@ -9,7 +9,7 @@ Parrot now runs as a Sparrow service. Sparrow gives it addressing, types, author
 | The kernel's agent sessions | `parrot serve` with its JSON-RPC protocol | `parrot serve`, a Sparrow node serving `parrot.agents@1` |
 | The kernel's wire types | `parrot-proto` and `spec/protocol.md` | `@aiviarium/parrot-api`, generated from the interface definition |
 | Drivers in the host half of a plugin | Driver programs in eggs | Providers in `@aiviarium/parrot-service`, on the translators of `@aiviarium/parrot-agents` |
-| `packages/crow-term`, `crow-tui` | `parrot-term`, `parrot-tui` | Rookery's terminals and their accessibility trees |
+| `packages/crow-term`, `crow-tui` | `parrot-term`, `parrot-tui` | Removed: Parrot reads no screens, and Rookery's terminals are where they live |
 | `plugins/agents`, the chat UI | A client of the runtime | Crow's Parrot integration, a client of the interface |
 | Links between environments | Paired, encrypted links between runtimes | The hub: every machine's service is a node of it |
 
@@ -27,5 +27,5 @@ Parrot now runs as a Sparrow service. Sparrow gives it addressing, types, author
 | A protocol of Parrot's own, on a socket or WebSocket | A Sparrow interface: clients find every machine's service on the hub |
 | A tool call and its result as two items | One item with input, status and output, and kinds of their own for commands, file changes and subagents |
 | A driver wrote items into the session | A provider reports to a sink; the runtime keeps ids, turns, the queue and the log |
-| A terminal emulator in Parrot | No emulator in Parrot: Rookery's terminals and their accessibility trees are where that lives |
+| A terminal emulator in Parrot | No emulator in Parrot, and no reading of screens: Rookery's terminals are where that lives |
 | Pairing runtimes with keys | The hub's links, credentials and grants |

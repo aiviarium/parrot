@@ -38,8 +38,8 @@ Claude Code, Codex and Pi write a transcript for each session. `ClaudeTranscript
 
 | File | Replaces |
 | --- | --- |
-| `fake/claude/fake-claude.mjs` | Claude Code, with `stream-json` for `-p` and a terminal UI without it |
-| `fake/codex/fake-codex.mjs` | Codex, with `app-server` or a terminal UI and rollout file |
+| `fake/claude/fake-claude.mjs` | Claude Code, with `stream-json` for `-p` |
+| `fake/codex/fake-codex.mjs` | Codex, with `app-server` |
 | `fake/fake-acp.mjs` | An ACP agent |
 | `fake/fake-pi.mjs` | Pi in RPC mode, with session files |
 | `fake/fake-opencode.mjs` | `opencode serve`: the v2 routes, basic auth and the event stream |

@@ -47,6 +47,5 @@ it: a client does that through Parrot, with an account or an API key. Removing a
 
 - `journalctl -u rookeryd` has the service's log lines: it writes them to its
   standard error, which rookeryd passes on.
-- A provider that is `missing` in Parrot's list has no CLI on this host or, for a
-  terminal agent, no terminal profile. Enable the CLI in `parrot/agents` (or
+- A provider that is `missing` in Parrot's list has no CLI on this host. Enable the CLI in `parrot/agents` (or
   install it for `{{ rookery_user }}`), and sign it in as that account.

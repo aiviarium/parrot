@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// A fake Claude Code for tests, in two shapes like the real CLI: with `-p` it speaks stream-json
-// (./stream-json.mjs); without, it draws a terminal UI close to the real one (./tui.mjs) that the
-// `claude-code` TUI profile reads, and writes the JSONL transcript a terminal driver can follow. Both
-// keep what was said in one place per session id, so a session switched from one mode to the other
-// resumes with its history. The directives they understand are listed in each. `auth status --json` says it
+// A fake Claude Code for tests: with `-p` it speaks stream-json (./stream-json.mjs), which lists the directives
+// it understands. Without `-p` it prints that it has no terminal UI and exits with status 2.
+// `auth status --json` says it
 // is signed in, unless FAKE_CLAUDE_SIGNED_OUT is set. With FAKE_CLAUDE_STATE, a file, it is signed in while
 // the file exists: `auth login` prints a page to open, waits for the code on stdin (`fake-code`) and
 // creates the file, and `auth logout` removes it.
@@ -53,4 +51,7 @@ else if (args[0] === "auth" && args[1] === "logout") {
   process.stdout.write("\nLogin successful\n")
   process.exit(0)
 } else if (args.includes("-p")) await import("./stream-json.mjs")
-else await import("./tui.mjs")
+else {
+  process.stderr.write("the fake has no terminal UI\n")
+  process.exit(2)
+}
