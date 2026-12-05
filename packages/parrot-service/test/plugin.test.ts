@@ -68,7 +68,7 @@ describe("the Rookery plugin", () => {
     const manifest = JSON.parse(read("plugin.json"))
     expect(manifest).toMatchObject({
       id: "parrot",
-      version: "0.11.0",
+      version: "0.11.1",
       entry: { definition: "plugin.ts" },
       permissions: ["machines:apply"],
     })
@@ -130,6 +130,8 @@ describe("the Rookery plugin", () => {
     expect(fields.claude?.ann?.["rookery.ui.default"]).toBe(true)
     expect(fields.codex?.ann?.["rookery.ui.default"]).toBe(true)
     expect(fields.statusHooks?.ann?.["rookery.ui.default"]).toBe(true)
+    // Not an agent CLI: a client lists only the ungrouped switches as agents.
+    expect(fields.statusHooks?.ann?.["rookery.ui.group"]).toBe("Options")
     expect(fields).not.toHaveProperty("version")
     expect(fields).not.toHaveProperty("ref")
   })
