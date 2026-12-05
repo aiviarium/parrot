@@ -1,6 +1,6 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.7.1`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/index.heron` by `bun run generate`. It lists every method and type of `parrot.agents@1.7.1`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
