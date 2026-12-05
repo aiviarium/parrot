@@ -459,13 +459,34 @@ export class ClaudeBinding implements Binding {
 
   async configure(s: Settings) {
     await this.restarted()
-    if (s.model) await this.protocol!.request("set_model", { model: s.model })
-    if (s.mode) await this.protocol!.request("set_permission_mode", { mode: s.mode })
-    Object.assign(this.settings, s)
+    // Each setting is recorded as soon as the CLI has taken it, so a failure of a later one leaves the
+    // session showing what the CLI really runs with.
+    if (s.model) {
+      await this.protocol!.request("set_model", { model: s.model })
+      this.settings.model = s.model
+      this.sink.settings({ model: s.model })
+    }
+    if (s.mode) {
+      await this.protocol!.request("set_permission_mode", { mode: s.mode })
+      this.settings.mode = s.mode
+      this.sink.settings({ mode: s.mode })
+    }
     // The effort is a flag of the CLI: it takes effect when the CLI starts again, before the next turn.
     if (s.effort) {
       if (this.running) this.pending = { ...this.pending, effort: s.effort }
-      else await this.respawn()
+      else {
+        // The restart reads the effort from the settings, and a restart that fails leaves the old one.
+        const before = this.settings.effort
+        this.settings.effort = s.effort
+        try {
+          await this.respawn()
+        } catch (e) {
+          this.settings.effort = before
+          throw e
+        }
+      }
+      this.settings.effort = s.effort
+      this.sink.settings({ effort: s.effort })
     }
   }
 

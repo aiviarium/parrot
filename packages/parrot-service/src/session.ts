@@ -54,6 +54,8 @@ export interface SessionContext {
 interface Queued {
   item: string
   payload: PromptPayload
+  /** Where the store keeps it in the queue, the smallest first. */
+  position: number
 }
 
 type Tombstone = { removed: string; seq: number }
@@ -126,7 +128,7 @@ export class SessionRuntime {
         if (this.queue.length) {
           // The queue was paused by an interrupt: the prompt joins its end, and the queue goes on.
           this.putItem(id, body("queued"), { source: "runtime", turn: null })
-          this.queue.push({ item: id, payload })
+          this.enqueue(id, payload, false)
           this.info.queuePaused = false
           this.refresh()
           await this.startNext()
@@ -152,21 +154,20 @@ export class SessionRuntime {
       if (delivery === "interrupt") await this.canInterrupt()
       this.putItem(id, body("queued"), { source: "runtime", turn: null })
       if (delivery === "interrupt") {
-        this.queue.unshift({ item: id, payload })
+        this.enqueue(id, payload, true)
         this.info.queuePaused = false
         this.refresh()
         try {
           await this.interruptTurn()
         } catch (e) {
           // The prompt was refused with the interrupt, so it is not waiting for a turn that won't end.
-          const i = this.queue.findIndex((q) => q.item === id)
-          if (i >= 0) this.queue.splice(i, 1)
+          this.dequeue(id)
           this.removeItem(id)
           this.refresh()
           throw e
         }
       } else {
-        this.queue.push({ item: id, payload })
+        this.enqueue(id, payload, false)
         this.refresh()
       }
       return { item: id, delivered: "queued" }
@@ -234,6 +235,8 @@ export class SessionRuntime {
   }
 
   private async end() {
+    // What waits is for a person to send on, not for a CLI that was stopped to start again by itself.
+    if (this.queue.length) this.info.queuePaused = true
     if (this.follow) this.stopFollowing()
     // A CLI still starting is dropped as soon as it is up.
     this.run++
@@ -253,16 +256,33 @@ export class SessionRuntime {
   unqueue(item: string): Promise<void> {
     return this.serial(async () => {
       this.load()
-      const i = this.queue.findIndex((q) => q.item === item)
-      if (i < 0) {
+      if (!this.dequeue(item)) {
         if (isItem(this.entries!.get(item)))
           throw new ParrotError("failed_precondition", "the prompt was already sent")
         throw new ParrotError("not_found", `item ${item} does not exist`)
       }
-      this.queue.splice(i, 1)
       if (!this.queue.length) this.info.queuePaused = false
       this.patchItem(item, { state: "cancelled" })
       this.refresh()
+    })
+  }
+
+  /**
+   * Runs a paused queue: starts the CLI again when it is not running, as a prompt would. A restart, a stop,
+   * an interrupt and a prompt the CLI did not take pause the queue, and this is how a person says to go on.
+   */
+  resume(): Promise<Session> {
+    return this.serial(async () => {
+      this.load()
+      if (this.follow) this.stopFollowing()
+      if (!this.queue.length) throw new ParrotError("failed_precondition", "no prompt waits in the queue")
+      if (this.info.queuePaused) {
+        this.info.queuePaused = false
+        this.refresh()
+      }
+      const failed = await this.startNext()
+      if (failed) throw failed
+      return this.snapshot()
     })
   }
 
@@ -283,9 +303,9 @@ export class SessionRuntime {
         if (e instanceof ParrotError) throw e
         throw new ParrotError("failed_precondition", `the CLI did not take the answer: ${messageOf(e)}`)
       }
-      const now = this.requests.get(input.request)!.request
       // The turn may have ended while the CLI took the answer, which closed the request.
-      if (now.status !== "open") return structuredClone(now)
+      const now = this.requests.get(input.request)?.request
+      if (now?.status !== "open") return structuredClone(now ?? open.request)
       const request: Request = {
         ...now,
         status: "answered",
@@ -549,16 +569,19 @@ export class SessionRuntime {
       )
   }
 
-  private async startNext() {
+  /** Starts the first queued prompt, and returns why it did not start, which the session shows as well. */
+  private async startNext(): Promise<unknown> {
     if (this.current || this.info.queuePaused) return
-    const next = this.queue.shift()
+    const next = this.queue[0]
     if (!next) return
+    this.dequeue(next.item)
     const turn = this.beginTurn(next.item)
     this.patchItem(next.item, { state: "sent" }, undefined, turn.id)
     try {
       await this.send(next.payload)
     } catch (e) {
       this.ctx.log(`session ${this.id}: a queued prompt failed: ${messageOf(e)}`)
+      return e
     }
   }
 
@@ -566,8 +589,13 @@ export class SessionRuntime {
   private async send(payload: PromptPayload) {
     try {
       const b = await this.ensureBinding()
+      // Cleared before the send: a CLI that exits while taking the prompt reports its error meanwhile.
+      delete this.info.error
       await b.send(payload)
     } catch (e) {
+      // The prompts behind this one would fail the same way: they wait for a person to look at why.
+      this.info.error = messageOf(e)
+      if (this.queue.length) this.info.queuePaused = true
       this.endTurn({ status: "failed", error: messageOf(e) })
       throw e
     }
@@ -584,6 +612,25 @@ export class SessionRuntime {
   private async interruptTurn() {
     await this.canInterrupt()
     await this.binding?.interrupt()
+  }
+
+  // ── the queue ──
+
+  /** Adds a prompt to the end of the queue, or to its front, and keeps it in the store. */
+  private enqueue(item: string, payload: PromptPayload, front: boolean) {
+    const position = front ? (this.queue[0]?.position ?? 1) - 1 : (this.queue.at(-1)?.position ?? -1) + 1
+    if (front) this.queue.unshift({ item, payload, position })
+    else this.queue.push({ item, payload, position })
+    this.ctx.store.putQueued(this.id, { item, position, prompt: payload })
+  }
+
+  /** Takes a prompt out of the queue, and says whether it was in it. */
+  private dequeue(item: string): boolean {
+    const i = this.queue.findIndex((q) => q.item === item)
+    if (i < 0) return false
+    this.queue.splice(i, 1)
+    this.ctx.store.removeQueued(this.id, item)
+    return true
   }
 
   // ── items ──
@@ -673,6 +720,7 @@ export class SessionRuntime {
   private putRequest(request: Request) {
     const seq = this.nextSeq()
     this.requests.set(request.id, { request, seq })
+    this.ctx.store.putRequest(request, seq)
     this.emit({ variant: "request", value: request })
     if (request.status !== "open") this.pruneRequests()
   }
@@ -680,10 +728,17 @@ export class SessionRuntime {
   /** Forgets the oldest closed requests beyond the ones kept. */
   private pruneRequests() {
     const closed = [...this.requests.values()].filter((r) => r.request.status !== "open")
-    for (const r of closed.slice(0, Math.max(0, closed.length - REQUESTS_KEPT))) {
+    const dropped = closed.slice(0, Math.max(0, closed.length - REQUESTS_KEPT))
+    if (!dropped.length) return
+    for (const r of dropped) {
       this.requests.delete(r.request.id)
       this.prunedSeq = Math.max(this.prunedSeq, r.seq)
     }
+    this.ctx.store.pruneRequests(
+      this.id,
+      dropped.map((r) => r.request.id),
+      this.prunedSeq,
+    )
   }
 
   // ── bookkeeping ──
@@ -709,6 +764,16 @@ export class SessionRuntime {
       this.turns.set(t.turn.id, t)
       this.info.seq = Math.max(this.info.seq, t.seq)
     }
+    const stored = this.ctx.store.requests(this.id)
+    this.prunedSeq = stored.prunedSeq
+    for (const r of stored.requests) {
+      this.requests.set(r.request.id, r)
+      this.info.seq = Math.max(this.info.seq, r.seq)
+    }
+    // A request is a question of the CLI that asked it, and a restart ended that CLI, which nobody can
+    // answer for. It stays in the session's record, closed, so what was asked is not lost.
+    for (const r of [...this.requests.values()])
+      if (r.request.status === "open") this.putRequest({ ...r.request, status: "cancelled" })
     // A turn that ran when the service last stopped ended with it.
     for (const t of this.turns.values())
       if (t.turn.status === "running" && t.turn.id !== this.current?.id)
@@ -801,8 +866,15 @@ export class SessionRuntime {
   restored() {
     this.info.live = false
     this.info.following = false
-    this.info.queued = 0
-    this.info.queuePaused = false
+    // What waited in the queue still waits, paused as an interrupt would pause it: a person decides
+    // whether prompts written before a restart still make sense.
+    this.queue.push(
+      ...this.ctx.store
+        .queue(this.id)
+        .map((q) => ({ item: q.item, payload: q.prompt, position: q.position })),
+    )
+    this.info.queued = this.queue.length
+    this.info.queuePaused = this.queue.length > 0
     this.info.requests = 0
     delete this.info.turn
     this.info.state = "stopped"

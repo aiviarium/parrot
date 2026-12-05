@@ -552,6 +552,11 @@ rl.on("line", (line) => {
       }
       waiting.clear()
       reply({})
+    } else if (r.subtype === "set_permission_mode" && process.env.FAKE_CLAUDE_REFUSE_MODE) {
+      out({
+        type: "control_response",
+        response: { subtype: "error", request_id: m.request_id, error: "the mode is not allowed here" },
+      })
     } else if (r.subtype === "set_permission_mode") {
       mode = r.mode
       reply({ mode })

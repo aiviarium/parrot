@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.3.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.4.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.3.0` |
-| Hash | `01c582e26cf65212ed33feb202830f258c3533e0155558689932081c22dfdfd2a8` |
+| Version | `1.4.0` |
+| Hash | `01c489d728863482eba230a0166b8c652af4c57041b0e1fd4a1e1bd3a309eec23f` |
 
 ## Methods
 
@@ -41,6 +41,7 @@ Sessions, their prompts and their history.
 | `Sessions.unqueue` | 21 | [ItemRef](#itemref) | unit | Takes a queued prompt out of the queue. failed_precondition when it was already sent. |
 | `Sessions.discover` | 22 | [DiscoverQuery](#discoverquery) | list of [Discovered](#discovered) | Sessions the providers recorded, those started outside Parrot among them. |
 | `Sessions.attach` | 23 | [AttachInput](#attachinput) | [Session](#session) | Attaches a recorded session: its history comes from its transcript, and a prompt resumes it. Attaching it again returns the same session. |
+| `Sessions.resume` | 24 | string | [Session](#session) | Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits. |
 
 ### Requests
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+
+- `Sessions.resume` runs a paused queue. After a restart of the service the queue of each session is still there, paused, and a person sends it on with this call instead of with a new prompt. A stop and a prompt that failed to start pause the queue too, as an interrupt always did.
+- Nothing of 1.3.0 changed.
+
 ## 1.3.0
 
 - Signing in with an API key: `SignInStep.secret`, optional, says that what the step asks for is a secret, which a client takes in a password input and the service keeps out of logs and errors. `Provider.credential`, optional, says whether a ready CLI is signed in with an account or an API key. Type `Credential`.

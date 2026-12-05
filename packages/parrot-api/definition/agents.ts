@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.3.0"
+export const VERSION = "1.4.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -958,6 +958,13 @@ export function agents(): Builder {
       attachInput,
       session,
       "Attaches a recorded session: its history comes from its transcript, and a prompt resumes it. Attaching it again returns the same session.",
+    )
+    .method(
+      24,
+      "resume",
+      T.string,
+      session,
+      "Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits.",
     )
 
   b.service(2, "Requests", "What agents ask people.")
