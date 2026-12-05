@@ -9,7 +9,7 @@
 import { Builder, E, F, list, map, O, stream, T, V } from "./idl"
 
 export const NAME = "parrot.agents"
-export const VERSION = "1.4.0"
+export const VERSION = "1.5.0"
 
 export function agents(): Builder {
   const b = new Builder(NAME, VERSION)
@@ -194,6 +194,11 @@ export function agents(): Builder {
     F("following", T.bool, "The service follows the transcript of a CLI it did not start."),
     O("error", T.string, "Why its CLI last failed."),
     F("seq", T.uint, "The sequence number of its last change. Watch from it to get only what follows."),
+    O(
+      "queue",
+      list(T.string),
+      "The user items of the queued prompts, in the order they run: the first runs next.",
+    ),
   )
   const sessionQuery = b.struct(
     86,
@@ -299,6 +304,30 @@ export function agents(): Builder {
     "An item of a session.",
     F("session", T.string, "The session."),
     F("item", T.string, "The item's id."),
+  )
+  const editInput = b.struct(
+    165,
+    "EditInput",
+    "A new text for a queued prompt.",
+    F("session", T.string, "The session."),
+    F("item", T.string, "The user item of the queued prompt."),
+    F(
+      "prompt",
+      prompt,
+      "What the prompt becomes: its text, attachments and context all replace the old ones.",
+    ),
+  )
+  const moveInput = b.struct(
+    166,
+    "MoveInput",
+    "A queued prompt to put somewhere else in the queue.",
+    F("session", T.string, "The session."),
+    F("item", T.string, "The user item of the queued prompt."),
+    O(
+      "before",
+      T.string,
+      "The user item of the queued prompt it goes before. Without one it goes to the end.",
+    ),
   )
   const discoverQuery = b.struct(
     97,
@@ -965,6 +994,27 @@ export function agents(): Builder {
       T.string,
       session,
       "Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits.",
+    )
+    .method(
+      25,
+      "edit",
+      editInput,
+      T.unit,
+      "Replaces the text, attachments and context of a queued prompt, which keeps its place. failed_precondition when it was already sent, not_found when no such item exists.",
+    )
+    .method(
+      26,
+      "move",
+      moveInput,
+      T.unit,
+      "Moves a queued prompt before another queued one, or to the end. failed_precondition when it was already sent, invalid_argument when before is not a queued prompt of the session.",
+    )
+    .method(
+      27,
+      "promote",
+      itemRef,
+      promptResult,
+      "Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent.",
     )
 
   b.service(2, "Requests", "What agents ask people.")

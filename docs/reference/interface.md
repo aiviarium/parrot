@@ -1,12 +1,12 @@
 # The parrot.agents interface
 
-This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.4.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
+This page is generated from `packages/parrot-api/definition/agents.ts` by `bun run generate`. It lists every method and type of `parrot.agents@1.5.0`, the Sparrow interface a Parrot service implements. [Concepts](../concepts.md) and [Items and events](../items.md) explain how they fit together.
 
 | | |
 | --- | --- |
 | Name | `parrot.agents` |
-| Version | `1.4.0` |
-| Hash | `01c489d728863482eba230a0166b8c652af4c57041b0e1fd4a1e1bd3a309eec23f` |
+| Version | `1.5.0` |
+| Hash | `01bb9acd832f120c4f38a7699dfe6395a750fc0ced82149e268931a3ed62040b0b` |
 
 ## Methods
 
@@ -42,6 +42,9 @@ Sessions, their prompts and their history.
 | `Sessions.discover` | 22 | [DiscoverQuery](#discoverquery) | list of [Discovered](#discovered) | Sessions the providers recorded, those started outside Parrot among them. |
 | `Sessions.attach` | 23 | [AttachInput](#attachinput) | [Session](#session) | Attaches a recorded session: its history comes from its transcript, and a prompt resumes it. Attaching it again returns the same session. |
 | `Sessions.resume` | 24 | string | [Session](#session) | Runs a paused queue: starts the CLI again when it does not run, and sends the first queued prompt. A restart, a stop, an interrupt and a prompt that failed to start pause the queue. failed_precondition when no prompt waits. |
+| `Sessions.edit` | 25 | [EditInput](#editinput) | unit | Replaces the text, attachments and context of a queued prompt, which keeps its place. failed_precondition when it was already sent, not_found when no such item exists. |
+| `Sessions.move` | 26 | [MoveInput](#moveinput) | unit | Moves a queued prompt before another queued one, or to the end. failed_precondition when it was already sent, invalid_argument when before is not a queued prompt of the session. |
+| `Sessions.promote` | 27 | [ItemRef](#itemref) | [PromptResult](#promptresult) | Sends a queued prompt now: it joins the running turn as a steer, and starts the next turn when none runs, ahead of the queue. A prompt that is refused stays queued. unimplemented when the turn runs and the provider can't steer, failed_precondition when it was already sent. |
 
 ### Requests
 
@@ -284,6 +287,7 @@ A conversation with an agent: its settings, its state and where it works. Type 8
 | `following` | bool | The service follows the transcript of a CLI it did not start. |
 | `error` | optional string | Why its CLI last failed. |
 | `seq` | uint | The sequence number of its last change. Watch from it to get only what follows. |
+| `queue` | optional list of string | The user items of the queued prompts, in the order they run: the first runs next. |
 
 ### SessionQuery
 
@@ -993,3 +997,23 @@ A change to the list of sessions. Readers skip a variant they don't know. Type 1
 | `session` | [Session](#session) | A session, as it is now: new or changed. |
 | `removed` | string | The id of a session that was removed or no longer matches. |
 | `synced` | nothing | Every matching session has been sent; what follows happens live. |
+
+### EditInput
+
+A new text for a queued prompt. Type 165.
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `session` | string | The session. |
+| `item` | string | The user item of the queued prompt. |
+| `prompt` | [Prompt](#prompt) | What the prompt becomes: its text, attachments and context all replace the old ones. |
+
+### MoveInput
+
+A queued prompt to put somewhere else in the queue. Type 166.
+
+| Field | Type | Is |
+| --- | --- | --- |
+| `session` | string | The session. |
+| `item` | string | The user item of the queued prompt. |
+| `before` | optional string | The user item of the queued prompt it goes before. Without one it goes to the end. |

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- Editing the queue: `Sessions.edit` replaces a queued prompt's text, attachments and context, `Sessions.move` puts it before another queued prompt or at the end, and `Sessions.promote` sends it now, as a steer of the running turn or as the next turn when none runs. Types `EditInput` and `MoveInput`.
+- `Session.queue`, optional, lists the user items of the queued prompts in the order they run, so a client shows the queue as it is after a move.
+- Nothing of 1.4.0 changed.
+
 ## 1.4.0
 
 - `Sessions.resume` runs a paused queue. After a restart of the service the queue of each session is still there, paused, and a person sends it on with this call instead of with a new prompt. A stop and a prompt that failed to start pause the queue too, as an interrupt always did.
