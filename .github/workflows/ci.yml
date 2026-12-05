@@ -25,7 +25,6 @@ jobs:
     outputs:
       typescript: ${{ steps.areas.outputs.typescript }}
       docs: ${{ steps.areas.outputs.docs }}
-      site: ${{ steps.areas.outputs.site }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -36,7 +35,7 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.sha }}
         run: |
-          all() { for a in typescript docs site; do echo "$a=true" >> "$GITHUB_OUTPUT"; done; }
+          all() { for a in typescript docs; do echo "$a=true" >> "$GITHUB_OUTPUT"; done; }
           if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ] || [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             all; exit 0
           fi
@@ -47,25 +46,6 @@ jobs:
           has() { printf '%s\n' "$3" | grep -qE "$1" && echo "$2=true" >> "$GITHUB_OUTPUT" || true; }
           has '^(packages/|rookery-plugin/|deps/|scripts/|\.gitmodules$|package\.json$|bun\.lock$|biome\.json$|tsconfig\.base\.json$|\.github/workflows/ci\.yml$)' typescript "$code"
           has '(\.md$|^\.vale\.ini$|^\.vale/|^\.github/workflows/ci\.yml$)' docs "$files"
-          has '^(docs/|site/|\.github/workflows/(ci|docs)\.yml$)' site "$files"
-
-  site:
-    needs: changes
-    if: needs.changes.outputs.site
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # The full history gives each page its "Last updated" date.
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-      - run: npm ci --no-audit --no-fund && npm run check
-        working-directory: site
 
   typescript:
     needs: changes
@@ -143,4 +123,4 @@ jobs:
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       # The ai-tells and Voices packages are not committed; fetch them before the check.
       - run: vale sync
-      - run: vale --minAlertLevel=warning README.md AGENTS.md packages/*/README.md docs site/AGENTS.md
+      - run: vale --minAlertLevel=warning README.md AGENTS.md packages/*/README.md docs
