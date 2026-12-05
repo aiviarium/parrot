@@ -30,6 +30,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # Plans go into the spec (aiviarium/specs) or an issue, never here.
+      - name: No plan files
+        run: |
+          plans=$(git ls-files | grep -iE '(^|/)(plans|roadmap)/|(^|/)(plan|roadmap)[^/]*\.md$|(^|/)status\.md$' || true)
+          if [ -n "$plans" ]; then
+            echo "::error::Plan files: write what they decide into the spec in aiviarium/specs, and open work as an issue"
+            echo "$plans"
+            exit 1
+          fi
       - id: areas
         env:
           EVENT: ${{ github.event_name }}
