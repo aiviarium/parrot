@@ -85,11 +85,17 @@ export class FakeProvider implements Provider {
   /** The key the last sign-in with the key method was given, for a test to see what reached the provider. */
   key: string | undefined
 
+  /** Only a fake that starts signed out or lists sign-in methods signs in: the others stand for a CLI with no sign-in. */
+  signIn?: (flow: SignInFlow, signal: AbortSignal, method?: string) => Promise<void>
+
   constructor(readonly options: FakeOptions = {}) {
     this.signedIn = !options.signedOut
+    if (options.signedOut || options.keySignIn) {
+      this.signIn = (flow, signal, method) => this.doSignIn(flow, signal, method)
+    }
   }
 
-  async signIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
+  private async doSignIn(flow: SignInFlow, signal: AbortSignal, method?: string) {
     if (method === "key") {
       this.key = await askKey(flow, "Paste an API key for the fake agent.")
       signal.throwIfAborted()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0
+
+- One person, one account. `Provider.owner`, optional, is the principal who signed in to the account a CLI is signed in with. Only that principal can start, prompt, resume or promote on the account: anyone else gets `permission_denied`, and an API key stays shared by everyone with `use`. `SignInInput.replace`, optional, signs in over the account of another person, which fails with `failed_precondition` without it.
+- Nothing of 1.5.0 changed.
+
 ## 1.5.0
 
 - Editing the queue: `Sessions.edit` replaces a queued prompt's text, attachments and context, `Sessions.move` puts it before another queued prompt or at the end, and `Sessions.promote` sends it now, as a steer of the running turn or as the next turn when none runs. Types `EditInput` and `MoveInput`.

@@ -13,7 +13,7 @@ export function parrotFacet(name: string): schema.Facet {
 }
 
 type Unary = (input: any, principal: string) => unknown
-type Streaming = (input: any, signal: AbortSignal) => AsyncIterable<unknown>
+type Streaming = (input: any, signal: AbortSignal, principal: string) => AsyncIterable<unknown>
 
 /** The handlers of the facet, keyed by its name as Session's options take them. */
 export function parrotHandlers(name: string, runtime: Runtime): HandlerMap {
@@ -24,24 +24,24 @@ export function parrotHandlers(name: string, runtime: Runtime): HandlerMap {
     "Sessions.list": (q) => runtime.list(q),
     "Sessions.get": (id) => runtime.get(id),
     "Sessions.start": (input, principal) => runtime.start(input, principal),
-    "Sessions.prompt": (input) => runtime.prompt(input),
+    "Sessions.prompt": (input, principal) => runtime.prompt(input, principal),
     "Sessions.interrupt": (id) => runtime.interrupt(id),
     "Sessions.configure": (input) => runtime.configure(input),
     "Sessions.stop": (id) => runtime.stop(id),
     "Sessions.remove": (id) => runtime.remove(id),
     "Sessions.history": (q) => runtime.history(q),
     "Sessions.unqueue": (ref) => runtime.unqueue(ref),
-    "Sessions.resume": (id) => runtime.resume(id),
+    "Sessions.resume": (id, principal) => runtime.resume(id, principal),
     "Sessions.edit": (input) => runtime.edit(input),
     "Sessions.move": (input) => runtime.move(input),
-    "Sessions.promote": (ref) => runtime.promote(ref),
+    "Sessions.promote": (ref, principal) => runtime.promote(ref, principal),
     "Sessions.discover": (q) => runtime.discover(q),
     "Sessions.attach": (input, principal) => runtime.attach(input, principal),
     "Requests.list": (q) => runtime.requests(q),
     "Requests.answer": (input, principal) => runtime.answer(input, principal),
   }
   const streaming: Record<string, Streaming> = {
-    "Providers.signIn": (input, signal) => runtime.signIn(input, signal),
+    "Providers.signIn": (input, signal, principal) => runtime.signIn(input, signal, principal),
     "Sessions.watch": (input, signal) => runtime.watch(input, signal),
     "Sessions.watchList": (q, signal) => runtime.watchList(q, signal),
   }
@@ -55,7 +55,7 @@ export function parrotHandlers(name: string, runtime: Runtime): HandlerMap {
       }
     }
   for (const [method, fn] of Object.entries(streaming))
-    handlers[method] = (input, ctx) => relay(() => fn(input, ctx.signal))
+    handlers[method] = (input, ctx) => relay(() => fn(input, ctx.signal, ctx.principal))
   return { [name]: handlers }
 }
 

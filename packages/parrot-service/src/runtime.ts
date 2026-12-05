@@ -36,7 +36,7 @@ import { newId } from "./ids"
 import type { Provider, ProviderInfo } from "./provider"
 import { acceptedBy, messageOf, SessionRuntime, titleOf, WATCH_BACKLOG } from "./session"
 import type { SignInFlow, SignInStepInfo } from "./signin"
-import type { Store } from "./store"
+import type { Store, StoredAccount } from "./store"
 import { workspaceOf } from "./workspace"
 
 export interface RuntimeOptions {
@@ -70,6 +70,8 @@ export class Runtime {
   private readonly signingIn = new Map<string, ActiveSignIn>()
   private readonly providers: Map<string, Provider>
   private readonly sessions = new Map<string, SessionRuntime>()
+  /** Who signed in to the account of each provider's CLI. */
+  private readonly owners = new Map<string, StoredAccount>()
   private readonly listWatchers = new Set<ListWatcher>()
   private readonly store: Store
   private readonly now: () => Date
@@ -91,6 +93,7 @@ export class Runtime {
       this.log(`ended ${p.program} (pid ${p.pid}), a CLI that the service started before it stopped`)
     for (const p of this.store.processes()) this.store.removeProcess(p.pid)
     this.reaped = stale.done
+    for (const a of this.store.accounts()) this.owners.set(a.provider, a)
     this.release = recordProcesses({
       started: (p) => this.guarded("recording a CLI", () => this.store.putProcess(p)),
       ended: (pid) => this.guarded("forgetting a CLI", () => this.store.removeProcess(pid)),
@@ -112,7 +115,7 @@ export class Runtime {
   async listProviders(): Promise<ProviderInfo[]> {
     return Promise.all(
       [...this.providers.values()].map((p) =>
-        p.info().catch(
+        this.described(p).catch(
           (e): ProviderInfo => ({
             id: p.id,
             label: p.id,
@@ -129,13 +132,72 @@ export class Runtime {
     )
   }
 
+  /**
+   * Whether the CLI runs on an account of a person. A credential that the service can't tell is taken as an
+   * account, as the interface says, when the provider signs in and is ready: an unknown credential of a CLI that
+   * signs in is a plan, never an API key. A provider with no sign-in has none.
+   */
+  private isAccount(provider: Provider, info: ProviderInfo): boolean {
+    if (info.credential) return info.credential === "account"
+    return !!provider.signIn && info.status === "ready"
+  }
+
+  /** A provider's info, with the owner of the account it is signed in with. */
+  private async described(provider: Provider): Promise<ProviderInfo> {
+    const info = await provider.info()
+    const owner = this.isAccount(provider, info) ? this.owners.get(provider.id) : undefined
+    return owner ? { ...info, owner: owner.principal } : info
+  }
+
+  /**
+   * Refuses a caller that is not the owner of the account the provider's CLI is signed in with. An API key is
+   * shared by everyone with use. A call with no principal is the host's own, as over a pipe, and is not held to
+   * an owner. An account the service did not see signed in to has no owner, so nobody but a call of the host's
+   * own may run on it until a manager signs in again through the service.
+   */
+  private async mustOwn(provider: Provider, principal: string): Promise<void> {
+    if (!principal) return
+    const info = await provider.info()
+    if (!this.isAccount(provider, info)) return
+    const owner = this.owners.get(provider.id)?.principal
+    if (owner === principal) return
+    throw new ParrotError(
+      "permission_denied",
+      owner
+        ? `${info.label} on this machine is signed in to the subscription of ${owner}, and a subscription is for the person it belongs to: ask a manager to set up an API key, and use that`
+        : `${info.label} on this machine is signed in to a subscription that nobody signed in to through this service, so it can't tell whose it is: ask a manager to sign out and sign in again, or to set up an API key, and use that`,
+    )
+  }
+
+  /** Records who finished a sign-in, or forgets the owner when the CLI no longer has an account. */
+  private own(provider: Provider, info: ProviderInfo, principal: string) {
+    // Prompts queued on the account of the last owner are not sent on the new owner's: the owner sends them on.
+    const last = this.owners.get(provider.id)?.principal
+    if (last && last !== principal) this.pauseQueues(provider.id)
+    if (info.status === "ready" && this.isAccount(provider, info) && principal) {
+      const account = { provider: provider.id, principal, since: this.now() }
+      this.owners.set(provider.id, account)
+      this.guarded("recording an account", () => this.store.putAccount(account))
+    } else this.disown(provider.id)
+  }
+
+  private pauseQueues(provider: string) {
+    for (const s of this.sessions.values()) if (s.info.provider === provider) s.pauseQueue()
+  }
+
+  private disown(id: string) {
+    if (!this.owners.has(id)) return
+    this.pauseQueues(id)
+    if (this.owners.delete(id)) this.guarded("forgetting an account", () => this.store.removeAccount(id))
+  }
+
   // ── signing in ──
 
   /**
    * Signs in to a provider's CLI and tells what the person has to do, step by step, until it ends with the
    * provider as it is then. A second sign-in to the same provider replaces the first.
    */
-  signIn(input: SignInInput, signal: AbortSignal): AsyncIterable<SignInEvent> {
+  signIn(input: SignInInput, signal: AbortSignal, principal = ""): AsyncIterable<SignInEvent> {
     const provider = this.provider(input.provider)
     if (!provider.signIn)
       throw new ParrotError(
@@ -188,9 +250,18 @@ export class Runtime {
               ? `${provider.id} signs in in one of these ways, which SignInInput.method names: ${ids.join(", ")}`
               : `${provider.id} has no sign-in method ${input.method}`,
           )
+        // Signing in over another person's account takes them signing out first, or a manager saying so.
+        const held = await this.described(provider)
+        if (held.owner && held.owner !== principal && !input.replace)
+          throw new ParrotError(
+            "failed_precondition",
+            `${held.label} is signed in to the subscription of ${held.owner}: they sign out first, or the sign-in says replace`,
+          )
         await provider.signIn!(flow, active.abort.signal, input.method)
         provider.refresh?.()
-        channel.push({ variant: "finished", value: await provider.info() })
+        const info = await provider.info()
+        this.own(provider, info, principal)
+        channel.push({ variant: "finished", value: await this.described(provider) })
         channel.end()
       } catch (e) {
         provider.refresh?.()
@@ -243,7 +314,8 @@ export class Runtime {
       throw new ParrotError("failed_precondition", `signing out of ${provider.id} failed: ${messageOf(e)}`)
     }
     provider.refresh?.()
-    return provider.info()
+    this.disown(provider.id)
+    return this.described(provider)
   }
 
   private provider(id: string): Provider {
@@ -268,7 +340,7 @@ export class Runtime {
     return this.session(id).snapshot()
   }
 
-  async start(input: StartInput, principal: string): Promise<Session> {
+  async start(input: StartInput, principal = ""): Promise<Session> {
     const provider = this.provider(input.provider)
     const info = await provider.info()
     if (info.status !== "ready")
@@ -276,6 +348,7 @@ export class Runtime {
         "failed_precondition",
         `${info.label} is ${info.status}${info.detail ? `: ${info.detail}` : ""}`,
       )
+    await this.mustOwn(provider, principal)
     await mustBeFolder(input.cwd)
     // A first prompt the CLI cannot take fails the call before a session is made for it.
     if (input.prompt) acceptedBy(provider, input.prompt)
@@ -317,8 +390,10 @@ export class Runtime {
     return s.snapshot()
   }
 
-  async prompt(input: PromptInput): Promise<PromptResult> {
-    return this.session(input.session).prompt(input.prompt, input.delivery ?? "auto")
+  async prompt(input: PromptInput, principal = ""): Promise<PromptResult> {
+    const s = this.session(input.session)
+    await this.mustOwn(this.provider(s.info.provider), principal)
+    return s.prompt(input.prompt, input.delivery ?? "auto")
   }
 
   async interrupt(id: string): Promise<void> {
@@ -367,8 +442,10 @@ export class Runtime {
     return w.channel
   }
 
-  async resume(id: string): Promise<Session> {
-    return this.session(id).resume()
+  async resume(id: string, principal = ""): Promise<Session> {
+    const s = this.session(id)
+    await this.mustOwn(this.provider(s.info.provider), principal)
+    return s.resume()
   }
 
   async edit(input: EditInput): Promise<void> {
@@ -379,8 +456,10 @@ export class Runtime {
     await this.session(input.session).move(input.item, input.before)
   }
 
-  async promote(ref: ItemRef): Promise<PromptResult> {
-    return this.session(ref.session).promote(ref.item)
+  async promote(ref: ItemRef, principal = ""): Promise<PromptResult> {
+    const s = this.session(ref.session)
+    await this.mustOwn(this.provider(s.info.provider), principal)
+    return s.promote(ref.item)
   }
 
   async unqueue(ref: ItemRef): Promise<void> {

@@ -59,7 +59,22 @@ A machine that has the CLI but isn't signed in has a provider with the status `s
 | `Providers.answerSignIn` | Needs manage. Gives a step that expects a code what the person pasted, or the secret it asked for |
 | `Providers.signOut` | Needs manage. Runs the CLI's sign-out and returns the provider with its new status |
 
-All three change which account the machine's CLI uses, for everyone on the host, so they need `manage` on it; `Providers.list` needs only `use`. A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input, or to its terminal, and nowhere else: never to a command line or a log. A failed sign-in's message has any code answered during it replaced with `[code]`, since a CLI may echo a refused code. The values of parameters and fields that look like secrets become `[redacted]`: `code`, `state`, `access_token` and `refresh_token` are examples. The status is read again after every sign-in and sign-out.
+All three change which account the machine's CLI uses, for everyone on the host, so they need `manage` on it; `Providers.list` needs only `use`. A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input, or to its terminal, and nowhere else: never to a command line or a log. A failed sign-in's message has any code answered during it replaced with `[code]`, since a CLI may echo a refused code. The values of parameters and fields that look like secrets become `[redacted]`: `code`, `state`, `access_token` and `refresh_token` are examples. The status is read again after every sign-in and sign-out. [Whose account](#whose-account) says who may use a signed-in CLI.
+
+### Whose account
+
+A subscription is for the person it belongs to, so the service records who signed in to it. The principal that finished a sign-in with an `account` becomes the account's `owner`, which `Providers.list` shows for a provider whose `credential` is `account`. The record is kept across restarts and goes when the provider is signed out or signed in with an API key.
+
+| Call | The CLI is signed in with | Result |
+| --- | --- | --- |
+| `Sessions.start`, `prompt`, `resume`, `promote` | An API key | Allowed for everyone with `use` |
+| The same | An account, and the caller is its owner | Allowed |
+| The same | An account of another person | `permission_denied`, with the owner's name and the advice to use an API key |
+| The same | An account that nobody signed in to through the service | `permission_denied`, until a manager signs out and signs in again, or sets up an API key |
+| The same | A credential of an unknown kind, on a provider that signs in | Handled as an account, like the rows above |
+| `Providers.signIn` | An account of another person | `failed_precondition` until they sign out, or the input has `replace` |
+
+A provider with no sign-in through the service has an owner of no kind. A call with no principal, such as over a pipe with `parrot serve --stdio`, is the host's own and is never held to an owner. A sign-out needs `manage` and clears the owner, whoever it was. Several people on one host who each want a subscription need a service of their own for each, which runs as their own user: the service doesn't do that yet. Until then, they share an API key.
 
 ### API keys
 

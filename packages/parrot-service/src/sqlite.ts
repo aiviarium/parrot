@@ -10,6 +10,7 @@ import type { Item, Request, Session, Turn } from "@aiviarium/parrot-api"
 import { decodeAs, encodeAs } from "./codec"
 import type {
   Store,
+  StoredAccount,
   StoredItem,
   StoredProcess,
   StoredQueued,
@@ -39,6 +40,9 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE TABLE IF NOT EXISTS pruned (session TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS processes (
   pid INTEGER PRIMARY KEY, identity TEXT NOT NULL, program TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accounts (
+  provider TEXT PRIMARY KEY, principal TEXT NOT NULL, since INTEGER NOT NULL
 );
 `
 
@@ -244,6 +248,31 @@ export class SqliteStore implements Store {
 
   removeProcess(pid: number) {
     this.write(`c\0${pid}`, () => this.db.run("DELETE FROM processes WHERE pid = ?", [pid]))
+  }
+
+  accounts(): StoredAccount[] {
+    this.flush()
+    return this.db
+      .query<{ provider: string; principal: string; since: number }, []>(
+        "SELECT provider, principal, since FROM accounts ORDER BY provider",
+      )
+      .all()
+      .map((a) => ({ provider: a.provider, principal: a.principal, since: new Date(a.since) }))
+  }
+
+  putAccount(account: StoredAccount) {
+    this.write(`a\0${account.provider}`, () =>
+      this.db.run(
+        "INSERT INTO accounts (provider, principal, since) VALUES (?, ?, ?) ON CONFLICT (provider) DO UPDATE SET principal = excluded.principal, since = excluded.since",
+        [account.provider, account.principal, account.since.getTime()],
+      ),
+    )
+    // Who may use an account is not left to the next tick.
+    this.flush()
+  }
+
+  removeAccount(provider: string) {
+    this.write(`a\0${provider}`, () => this.db.run("DELETE FROM accounts WHERE provider = ?", [provider]))
   }
 
   close() {
