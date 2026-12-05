@@ -42,7 +42,7 @@ $admin set-secret parrot-link - < .cache/hub/link
 cat > .cache/hub/doc.json <<EOF
 {
   "nodes": { "parrot.local": { "link": { "credential": "parrot-link" } } },
-  "policy": [["user:alice", "parrot.local", "use"]],
+  "grants": [{ "principal": "user:alice", "target": "parrot.local", "level": "use" }],
   "extensions": { "ref.interfaces": "$(bun packages/parrot-service/src/cli.ts interface --ref-interfaces)" }
 }
 EOF
