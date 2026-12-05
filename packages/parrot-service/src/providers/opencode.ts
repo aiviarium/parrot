@@ -12,6 +12,7 @@ import {
   permissionReply,
 } from "@aiviarium/parrot-agents/opencode"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -23,7 +24,7 @@ import type {
   Sink,
   StartOptions,
 } from "../provider"
-import { askKey, plain, publicUrl, runLogin, runShort, type SignInFlow } from "../signin"
+import { askKey, runLogin, runShort, type SignInFlow } from "../signin"
 import { older, versionOf, within } from "./records"
 
 export interface OpencodeOptions {
@@ -166,29 +167,6 @@ class Server {
   }
 }
 
-/**
- * The sign-ins that `opencode auth login <integration> --method <method>` runs with no terminal of a person's:
- * a code to enter on a page. Its other methods take an API key, or a form, and are done with the CLI in a terminal.
- */
-const SIGN_IN_METHODS = [
-  {
-    id: "openai/chatgpt-headless",
-    label: "OpenAI, with ChatGPT",
-    help: "Open a page, and enter a code there",
-    integration: "openai",
-    method: "chatgpt-headless",
-  },
-  {
-    id: "github-copilot/device",
-    label: "GitHub Copilot, on github.com",
-    help: "Open a page, and enter a code there",
-    integration: "github-copilot",
-    method: "device",
-    // The CLI first asks where GitHub is; its first choice is github.com.
-    keys: [{ when: /Select GitHub deployment type/, send: "\r" }],
-  },
-]
-
 /** The integrations opencode takes an API key for, with `--method key`: it asks for the key in a terminal. */
 const KEY_INTEGRATIONS = [
   { id: "anthropic", label: "Anthropic" },
@@ -209,8 +187,9 @@ export class OpencodeProvider implements Provider {
     this.command = o.command ?? ["opencode"]
   }
 
+  /** The keys of the agent account's key file that opencode takes, which reach each CLI the service starts. */
   env(): Record<string, string | undefined> {
-    return { ...process.env, ...this.o.env }
+    return { ...process.env, ...agentKeys({ ...process.env, ...this.o.env }), ...this.o.env }
   }
 
   /** Forgets what the last probe found, so the next listing looks again. */
@@ -236,7 +215,6 @@ export class OpencodeProvider implements Provider {
         ? {}
         : {
             signInMethods: [
-              ...SIGN_IN_METHODS.map(({ id, label, help }) => ({ id, label, help })),
               ...KEY_INTEGRATIONS.map((i) => ({
                 id: `${i.id}/key`,
                 label: `${i.label} API key`,
@@ -271,24 +249,9 @@ export class OpencodeProvider implements Provider {
       })
       return
     }
-    const how = SIGN_IN_METHODS.find((m) => m.id === method)
-    if (!how) throw new Error(`no way to sign in called ${method}`)
-    await runLogin({
-      command: [...this.command, "auth", "login", how.integration, "--method", how.method, "--standalone"],
-      env: this.env(),
-      flow,
-      signal,
-      // Its menus are drawn for a terminal, and it takes no key or form that is not typed to one.
-      terminal: true,
-      ...(how.keys ? { keys: how.keys } : {}),
-      read: (out) => {
-        const text = plain(out)
-        const url = publicUrl(text)
-        const code = /enter code:\s*([A-Z0-9]{4,5}-[A-Z0-9]{4,6})\b/i.exec(text)?.[1]
-        return { ...(url ? { url } : {}), ...(code ? { code } : {}), complete: !!url && !!code }
-      },
-      text: () => "Open the page and enter the code to sign in.",
-    })
+    // Signing in to a plan with an account is left to opencode's own interface: its terms for third-party use of
+    // a ChatGPT or Copilot plan are not ours to rely on, and the service signs in with API keys only.
+    throw new Error(`no way to sign in called ${method}`)
   }
 
   /** What opencode stores, as `opencode auth list` names it: which integrations, and how, never what they hold. */

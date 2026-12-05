@@ -59,7 +59,7 @@ A machine that has the CLI but isn't signed in has a provider with the status `s
 | `Providers.answerSignIn` | Needs manage. Gives a step that expects a code what the person pasted, or the secret it asked for |
 | `Providers.signOut` | Needs manage. Runs the CLI's sign-out and returns the provider with its new status |
 
-All three change which account the machine's CLI uses, for everyone on the host, so they need `manage` on it; `Providers.list` needs only `use`. A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input, or to its terminal, and nowhere else: never to a command line or a log. A failed sign-in's message has any code answered during it replaced with `[code]`, since a CLI may echo a refused code. The status is read again after every sign-in and sign-out.
+All three change which account the machine's CLI uses, for everyone on the host, so they need `manage` on it; `Providers.list` needs only `use`. A sign-in that waits for nobody ends after fifteen minutes. The service writes a pasted code to the CLI's standard input, or to its terminal, and nowhere else: never to a command line or a log. A failed sign-in's message has any code answered during it replaced with `[code]`, since a CLI may echo a refused code. The values of parameters and fields that look like secrets become `[redacted]`: `code`, `state`, `access_token` and `refresh_token` are examples. The status is read again after every sign-in and sign-out.
 
 ### API keys
 
@@ -69,10 +69,10 @@ A provider that takes an API key lists it as a sign-in method, whose first step 
 | --- | --- | --- |
 | `claude` | `key` | `ANTHROPIC_API_KEY` in `~/.config/parrot/agents.env` of the agent account, mode 0600 in a folder of mode 0700, which the service gives to each Claude Code it starts |
 | `codex` | `key` | `codex login --with-api-key`, on its standard input, into Codex's own store |
-| `pi` | `anthropic/key`, `openai/key`, `openrouter/key` | `pi auth login <provider> --api-key`, typed at its prompt in a terminal, into Pi's own auth file |
+| `pi` | `anthropic/key`, `openai/key`, `openrouter/key` | `pi auth login <provider> --api-key`, typed at its prompt in a terminal, into Pi's own store |
 | `opencode` | `anthropic/key`, `openai/key` | `opencode auth login <integration> --method key`, typed at its prompt in a terminal, into opencode's own store |
 
-Signing out removes the key, and so does signing in with an account. A ready provider says what it is signed in with in `credential`, `apiKey` or `account`, never the credential itself. A key that is wrong is found when a session sends a request, not when it is entered. Claude Code and Codex list their methods, so a client names one in `SignInInput.method`: `account` or `key`.
+Each provider's key has a variable of its own in the key file, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, and a CLI is handed only the variables of its own provider, and only when the service starts it. Signing out removes the key. A sign-in with an account removes it only when the sign-in succeeds. A cancelled or failed one leaves the key alone. A ready provider says what it is signed in with in `credential`, `apiKey` or `account`, never the credential itself. A key that is wrong is found when a session sends a request, not when it is entered. Claude Code and Codex list their methods, so a client names one in `SignInInput.method`: `account` or `key`.
 
 A CLI that signs in to several things lists its ways in `signInMethods` of the provider, which a client shows before it starts a sign-in, and `SignInInput.method` names one. It is required when the provider lists some, and `failed_precondition` when it names none of them or the provider lists none. `Providers.answerSignIn` refuses an empty code with `invalid_argument`.
 
@@ -80,8 +80,8 @@ A CLI that signs in to several things lists its ways in `signInMethods` of the p
 | --- | --- | --- |
 | `claude` | `claude auth login` for the `account` method | The page to open, and a code to paste back |
 | `codex` | For the `account` method, `codex login --device-auth`, because the browser flow of `codex login` redirects to the machine the CLI runs on | The page to open and the code to enter there; it ends once the person has entered it |
-| `pi` | `pi auth login <provider> --no-browser`, in a terminal of its own, because it refuses to run without one. One method for each model provider it signs in to with an account: `anthropic`, `openai-codex`, `openai` and `openrouter`. Its others ask a question first, and are signed in to with `pi auth login <provider>` in a terminal. The `/key` methods take an API key | The page to open, and a code or the address the browser is sent to, to paste back; or the page and a code to enter there. Signing out runs `pi auth logout` for each provider named in Pi's auth file |
-| `opencode` | `opencode auth login <integration> --method <method>`, in a terminal of its own. Methods `openai/chatgpt-headless` and `github-copilot/device`, which show a code to enter on a page. Its others take a form. The `/key` methods take an API key | The page and the code to enter there. Signing out removes every credential `opencode auth list` shows |
+| `pi` | `pi auth login openrouter --no-browser`, in a terminal of its own, because it refuses to run without one. The `/key` methods take an API key. Pi's sign-ins to a Claude or ChatGPT plan are not offered: they are made in Pi's own interface by the person they belong to | The page to open and the address the browser is sent to, to paste back. Signing out runs `pi auth logout` for each model provider that `pi auth check` finds ready |
+| `opencode` | Only the `/key` methods, which take an API key. The plan sign-ins of opencode, ChatGPT and GitHub Copilot among them, are not offered: they are made with `opencode auth login` in a terminal by the person they belong to | A secret to give. Signing out removes every credential `opencode auth list` shows |
 | `fake` | A script, started with `--fake-sign-in`. The method `account`, or `key` for an API key | The page and a code to enter, then a code to paste back; or a secret to give |
 
 A provider that has no sign-in through the service answers `failed_precondition`; its CLI is signed in to by itself, as the account the service runs as.

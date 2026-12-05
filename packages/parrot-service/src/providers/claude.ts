@@ -118,11 +118,14 @@ export class ClaudeProvider implements Provider {
   env(): Record<string, string | undefined> {
     const env: Record<string, string | undefined> = {
       ...process.env,
-      ...agentKeys(this.keyEnv()),
+      ...agentKeys(this.keyEnv(), ["ANTHROPIC_API_KEY"]),
       ...this.o.env,
       CLAUDE_CONFIG_DIR: this.configDir,
     }
     for (const v of INHERITED) delete env[v]
+    // A token of a subscription, made for one's own scripts, is never handed to a CLI the service runs: a
+    // subscription is signed in to by the person it belongs to, through the CLI's own login.
+    delete env.CLAUDE_CODE_OAUTH_TOKEN
     return env
   }
 
@@ -216,11 +219,12 @@ export class ClaudeProvider implements Provider {
       setAgentKey("ANTHROPIC_API_KEY", await askKey(flow, KEY_TEXT), this.keyEnv())
       return
     }
-    // A key in the environment would be used instead of the account the person is about to sign in to.
-    clearAgentKey("ANTHROPIC_API_KEY", this.keyEnv())
+    // A key in the environment would be used instead of the account the person is about to sign in to, so the
+    // login runs without one. The key itself goes only once the login has succeeded: a cancelled login must
+    // leave the person with the key that worked.
     await runLogin({
       command: [...this.command, "auth", "login"],
-      env: this.env(),
+      env: { ...this.env(), ANTHROPIC_API_KEY: undefined },
       flow,
       signal,
       read: (out) => {
@@ -230,6 +234,7 @@ export class ClaudeProvider implements Provider {
       },
       text: () => "Open the page, sign in with your Anthropic account, and paste the code it shows.",
     })
+    clearAgentKey("ANTHROPIC_API_KEY", this.keyEnv())
   }
 
   async signOut() {

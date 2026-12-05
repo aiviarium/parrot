@@ -262,14 +262,36 @@ export function runLogin(o: LoginOptions): Promise<void> {
     proc.onExit((code, signal) => {
       if (code === 0) return finish()
       // A CLI may echo a refused code back, and a code is as good as a key: it is not told.
-      let said = plain(output).trim().split("\n").slice(-3).join(" ")
-      for (const c of answered) said = said.split(c).join("[code]")
-      said = said.slice(0, 300)
+      const said = redact(plain(output).trim().split("\n").slice(-3).join(" "), answered).slice(0, 300)
       finish(
         new Error(`${bin} ended ${signal ? `on ${signal}` : `with code ${code}`}${said ? `: ${said}` : ""}`),
       )
     })
   })
+}
+
+/** Parameters and fields whose value is a secret: a code, a token, a key, a password. */
+const SECRET_PAIR =
+  /\b((?:[a-z0-9_-]*(?:token|secret|password|passwd|credential|assertion)[a-z0-9_-]*|code|code_verifier|state|api[_-]?key|key|sig|signature|session[a-z0-9_-]*))(=|"\s*:\s*")([^&\s"'<>]+)/gi
+
+/**
+ * What a failed sign-in may say of what the CLI printed. Each code a person pasted is replaced with `[code]`,
+ * and so is each piece of it, since a CLI echoes the part of a pasted address it didn't like. The values of
+ * parameters and fields that carry a secret, such as `code`, `token`, `access_token` and `refresh_token`, are
+ * replaced with `[redacted]`, whether they are in an address, a form or JSON, as are bearer tokens and
+ * strings shaped like an API key. A CLI that prints a credential the service never saw must not leak it either.
+ */
+export function redact(text: string, answered: Iterable<string> = []): string {
+  let out = text
+  for (const code of answered) {
+    if (!code) continue
+    out = out.split(code).join("[code]")
+    for (const part of code.split(/[#&=?\s]+/)) if (part.length >= 6) out = out.split(part).join("[code]")
+  }
+  return out
+    .replace(SECRET_PAIR, (_all, name: string, glue: string) => `${name}${glue}[redacted]`)
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{8,}/g, "[redacted]")
 }
 
 /** Runs a command that signs out, or any short command that has to succeed. */

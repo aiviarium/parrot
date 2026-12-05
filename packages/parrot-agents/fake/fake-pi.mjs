@@ -98,10 +98,36 @@ if (args[0] === "auth") {
       }
       saveCredential(name, { type: "oauth" })
       process.stdout.write("\nLogged in to Anthropic\n")
+    } else if (name === "openrouter") {
+      process.stdout.write(
+        "Open this URL to sign in:\n  https://example.com/fake-pi/openrouter/auth?callback_url=http%3A%2F%2Flocalhost%3A3000%2Fcallback\nThe browser is sent to an address that may not load: copy it from the address bar and paste it here.\n",
+      )
+      process.stdout.write("Paste the address your browser is sent to: ")
+      const line = await new Promise((resolve) => {
+        const rl = createInterface({ input: process.stdin })
+        rl.once("line", resolve)
+        rl.once("close", () => resolve(undefined))
+      })
+      if (!line?.includes("code=fake-code")) {
+        // As a CLI that says what it could not use, with the address in it.
+        process.stderr.write(`\nLogin failed: no valid code in ${line?.trim()}\n`)
+        process.exit(1)
+      }
+      saveCredential(name, { type: "api_key", key: "sk-or-made-up-by-the-fake" })
+      process.stdout.write("\nLogged in to OpenRouter\n")
     } else {
       process.stderr.write(`Unknown provider "${name}".\n`)
       process.exit(1)
     }
+  } else if (verb === "check") {
+    // As `pi auth check --provider <p> --json`: the status and the kind of credential, never the credential.
+    const provider = arg("--provider")
+    const held = credentials()[provider]
+    const out = held
+      ? { status: "ready", provider, authType: held.type }
+      : { status: "not_ready", provider, reason: "credentials_not_configured" }
+    process.stdout.write(`${JSON.stringify(out)}\n`)
+    process.exit(held ? 0 : 1)
   }
   process.exit(0)
 }

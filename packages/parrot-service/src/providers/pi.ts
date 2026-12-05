@@ -1,12 +1,13 @@
 // Pi, in its RPC mode: `pi --mode rpc` speaking JSON lines on standard input and output, one process per
 // session. A session is a Pi session id, which Pi opens again in the same folder. Sessions started
 // elsewhere are read from Pi's session files under `~/.pi/agent/sessions`, or `$PI_CODING_AGENT_DIR`.
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { type PiOffer, PiProtocol } from "@aiviarium/parrot-agents/pi"
 import { PiTranscript } from "@aiviarium/parrot-agents/pi-transcript"
 import type { Answer, Choice, Command, Feature, NativeRef } from "@aiviarium/parrot-api"
+import { agentKeys } from "../agent-keys"
 import { CliProcess, probe } from "../cli-process"
 import type {
   Binding,
@@ -40,15 +41,12 @@ const HEAD_BYTES = 256 * 1024
 const OLDEST: [number, number, number] = [1, 5, 0]
 
 /**
- * The model providers Pi signs in to with an account, which `pi auth login <provider> --no-browser` drives in a
- * terminal: a page to open, and a code or a redirect address to paste back, or a code to enter on the page. Pi
- * has more providers, most of them with an API key, and some that ask a question first; those are signed in to
- * with `pi auth login <provider>` in a terminal.
+ * The model providers Pi signs in to with an account that is not a subscription: OpenRouter's sign-in ends in an
+ * API key. `pi auth login <provider> --no-browser` drives it in a terminal: a page to open, and the address it
+ * sends the browser to, to paste back. Pi's sign-ins to a Claude or ChatGPT plan are not offered: a plan's terms
+ * decide whether a third-party harness may use it, and none of them says that Pi may.
  */
 const SIGN_IN_METHODS = [
-  { id: "anthropic", label: "Anthropic (Claude)", help: "Open a page, and paste the code it shows" },
-  { id: "openai-codex", label: "OpenAI Codex (ChatGPT)", help: "Open a page, and enter a code there" },
-  { id: "openai", label: "OpenAI", help: "Open a page, and paste the address it sends the browser to" },
   {
     id: "openrouter",
     label: "OpenRouter",
@@ -65,6 +63,9 @@ const KEY_PROVIDERS = [
   { id: "openai", label: "OpenAI" },
   { id: "openrouter", label: "OpenRouter" },
 ]
+
+/** The model providers the service signs in to, by account or by key. */
+const MODEL_PROVIDERS = [...new Set([...SIGN_IN_METHODS.map((m) => m.id), ...KEY_PROVIDERS.map((p) => p.id)])]
 
 const ALL_SIGN_IN_METHODS = [
   ...SIGN_IN_METHODS,
@@ -103,8 +104,10 @@ export class PiProvider implements Provider {
     this.agentDir = o.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent")
   }
 
+  /** The keys of the agent account's key file that Pi takes, which reach each CLI the service starts. */
   env(): Record<string, string | undefined> {
-    return { ...process.env, ...this.o.env, PI_CODING_AGENT_DIR: this.agentDir }
+    const own = { ...process.env, ...this.o.env }
+    return { ...own, ...agentKeys(own), PI_CODING_AGENT_DIR: this.agentDir }
   }
 
   learn(o: PiOffer) {
@@ -182,13 +185,34 @@ export class PiProvider implements Provider {
     return info
   }
 
-  /** What Pi's auth file says it is signed in with, by the types of its entries, never what they hold. */
+  /**
+   * What Pi's own `auth check` says a model provider is signed in with, without refreshing a token: its status
+   * and the kind of credential, never the credential itself.
+   */
+  private async authOf(provider: string): Promise<{ status?: string; authType?: string }> {
+    const r = await probe(
+      [...this.command, "auth", "check", "--provider", provider, "--json", "--no-refresh"],
+      this.env(),
+    )
+    if (!("stdout" in r)) return {}
+    try {
+      const { status, authType } = JSON.parse(r.stdout) as { status?: unknown; authType?: unknown }
+      return {
+        ...(typeof status === "string" ? { status } : {}),
+        ...(typeof authType === "string" ? { authType } : {}),
+      }
+    } catch {
+      return {}
+    }
+  }
+
+  /** The kind of credential, by what Pi says of the model providers the service signs in to. */
   private async credential(): Promise<ProviderInfo["credential"]> {
-    const held = await readFile(join(this.agentDir, "auth.json"), "utf8")
-      .then((t) => Object.values(JSON.parse(t) as Record<string, { type?: string }>).map((c) => c?.type))
-      .catch(() => [] as (string | undefined)[])
+    const held = (await Promise.all(MODEL_PROVIDERS.map((p) => this.authOf(p)))).filter(
+      (a) => a.status === "ready",
+    )
     if (!held.length) return undefined
-    return held.every((t) => t === "api_key") ? "apiKey" : "account"
+    return held.every((a) => a.authType === "api_key") ? "apiKey" : "account"
   }
 
   /** Asks a Pi that keeps no session which models and thinking levels it offers. */
@@ -259,12 +283,14 @@ export class PiProvider implements Provider {
     })
   }
 
-  /** Signs out of every model provider Pi holds credentials for: the names in its auth file, never what they hold. */
+  /**
+   * Signs out of the model providers the service signs in to, with Pi's own `auth logout`, for each that Pi says
+   * it holds a credential for. Pi has no command that lists the others, and its auth file is not read.
+   */
   async signOut() {
-    const held = await readFile(join(this.agentDir, "auth.json"), "utf8")
-      .then((t) => Object.keys(JSON.parse(t) as Record<string, unknown>))
-      .catch(() => [] as string[])
-    for (const name of held) await runShort([...this.command, "auth", "logout", name], this.env())
+    for (const name of MODEL_PROVIDERS)
+      if ((await this.authOf(name)).status !== "not_ready")
+        await runShort([...this.command, "auth", "logout", name], this.env())
   }
 
   async start(opts: StartOptions, sink: Sink): Promise<Binding> {
