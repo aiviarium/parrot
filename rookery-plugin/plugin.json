@@ -1,5 +1,5 @@
 {
-  "$schema": "../deps/rookery/platform/api/plugindef/plugin.schema.json",
+  "$schema": "../deps/rookery/rookery/plugindef/plugin.schema.json",
   "id": "parrot",
   "name": "Parrot",
   "version": "0.12.0",
