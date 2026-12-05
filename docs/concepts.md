@@ -73,7 +73,7 @@ A prompt sent while no turn runs starts one. While a turn runs, `delivery` decid
 | `steer` | Joins the running turn, or fails with `unimplemented` |
 | `interrupt` | Interrupts the turn and runs next |
 
-The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent. A prompt, a steer or a setting changes the session only after the CLI has taken it. A refused one doesn't show.
+The service keeps the queue. Providers never queue. `Sessions.interrupt` interrupts the turn and pauses the queue, and the next prompt joins its end and resumes it. `Sessions.unqueue` takes a prompt out before it is sent. A stop, a restart of the service, and a prompt the CLI did not take also pause the queue, and `Sessions.resume` sends it on. A prompt the CLI did not take fails its turn and shows the reason as the session's `error`. A prompt, a steer or a setting changes the session only after the CLI has taken it. A refused one doesn't show.
 
 ## Requests
 
@@ -87,4 +87,6 @@ While no CLI of the service runs an attached session, the service follows its re
 
 ## The store
 
-The service keeps sessions, turns and items in a SQLite database in its state directory, in the interface's own encoding. A restarted service lists every session as stopped, with its history. Requests belong to a running CLI and are not kept.
+The service keeps sessions, turns, items, the queue and requests in a SQLite database in its state directory, in the interface's own encoding. A restarted service lists every session as stopped, with its history. Its queue is still there, paused, because a person decides whether prompts written before the restart still make sense. A request that was open is kept as `cancelled`: the CLI that asked it ended with the service, and nobody can answer for it.
+
+The store also lists the CLIs the service started, with their process groups. A CLI asks the system to end it when the service does, where the system has such a signal, and the next start ends the CLIs of a service that crashed, after it checks that each process is still the one that was recorded.

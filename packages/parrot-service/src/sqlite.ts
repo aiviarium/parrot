@@ -6,9 +6,17 @@
 import { Database } from "bun:sqlite"
 import { chmodSync, mkdirSync } from "node:fs"
 import { dirname } from "node:path"
-import type { Item, Session, Turn } from "@aiviarium/parrot-api"
+import type { Item, Request, Session, Turn } from "@aiviarium/parrot-api"
 import { decodeAs, encodeAs } from "./codec"
-import type { Store, StoredItem, StoredTurn } from "./store"
+import type {
+  Store,
+  StoredItem,
+  StoredProcess,
+  StoredQueued,
+  StoredRequest,
+  StoredRequests,
+  StoredTurn,
+} from "./store"
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, data BLOB NOT NULL);
@@ -19,6 +27,18 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE TABLE IF NOT EXISTS turns (
   session TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL,
   PRIMARY KEY (session, id)
+);
+CREATE TABLE IF NOT EXISTS queue (
+  session TEXT NOT NULL, item TEXT NOT NULL, position INTEGER NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (session, item)
+);
+CREATE TABLE IF NOT EXISTS requests (
+  session TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (session, id)
+);
+CREATE TABLE IF NOT EXISTS pruned (session TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS processes (
+  pid INTEGER PRIMARY KEY, identity TEXT NOT NULL, program TEXT NOT NULL
 );
 `
 
@@ -64,10 +84,12 @@ export class SqliteStore implements Store {
   }
 
   putSession(s: Session) {
+    // Encoded here, so a value that doesn't fit its type fails the writer, not a flush with others' writes.
+    const data = encodeAs("Session", s)
     this.write(`s\0${s.id}`, () =>
       this.db.run(
         "INSERT INTO sessions (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data",
-        [s.id, encodeAs("Session", s)],
+        [s.id, data],
       ),
     )
   }
@@ -77,6 +99,9 @@ export class SqliteStore implements Store {
       this.db.run("DELETE FROM sessions WHERE id = ?", [id])
       this.db.run("DELETE FROM items WHERE session = ?", [id])
       this.db.run("DELETE FROM turns WHERE session = ?", [id])
+      this.db.run("DELETE FROM queue WHERE session = ?", [id])
+      this.db.run("DELETE FROM requests WHERE session = ?", [id])
+      this.db.run("DELETE FROM pruned WHERE session = ?", [id])
     })
   }
 
@@ -92,10 +117,12 @@ export class SqliteStore implements Store {
   }
 
   putItem(item: Item) {
+    // Encoded here, so a value that doesn't fit its type fails the writer, not a flush with others' writes.
+    const data = encodeAs("Item", item)
     this.write(`i\0${item.session}\0${item.id}`, () =>
       this.db.run(
         "INSERT INTO items (session, id, seq, data) VALUES (?, ?, ?, ?) ON CONFLICT (session, id) DO UPDATE SET seq = excluded.seq, data = excluded.data",
-        [item.session, item.id, item.seq, encodeAs("Item", item)],
+        [item.session, item.id, item.seq, data],
       ),
     )
   }
@@ -120,12 +147,103 @@ export class SqliteStore implements Store {
   }
 
   putTurn(turn: Turn, seq: number) {
+    // Encoded here, so a value that doesn't fit its type fails the writer, not a flush with others' writes.
+    const data = encodeAs("Turn", turn)
     this.write(`t\0${turn.session}\0${turn.id}`, () =>
       this.db.run(
         "INSERT INTO turns (session, id, seq, data) VALUES (?, ?, ?, ?) ON CONFLICT (session, id) DO UPDATE SET seq = excluded.seq, data = excluded.data",
-        [turn.session, turn.id, seq, encodeAs("Turn", turn)],
+        [turn.session, turn.id, seq, data],
       ),
     )
+  }
+
+  queue(session: string): StoredQueued[] {
+    this.flush()
+    return this.db
+      .query<{ item: string; position: number; data: Uint8Array }, [string]>(
+        "SELECT item, position, data FROM queue WHERE session = ? ORDER BY position",
+      )
+      .all(session)
+      .map((r) => ({
+        item: r.item,
+        position: r.position,
+        prompt: promptOf(decodeAs<PromptRecord>("Prompt", r.data)),
+      }))
+  }
+
+  putQueued(session: string, queued: StoredQueued) {
+    // Encoded here, so a value that doesn't fit its type fails the writer, not a flush with others' writes.
+    const data = encodeAs("Prompt", queued.prompt)
+    this.write(`q\0${session}\0${queued.item}`, () =>
+      this.db.run(
+        "INSERT INTO queue (session, item, position, data) VALUES (?, ?, ?, ?) ON CONFLICT (session, item) DO UPDATE SET position = excluded.position, data = excluded.data",
+        [session, queued.item, queued.position, data],
+      ),
+    )
+  }
+
+  removeQueued(session: string, item: string) {
+    this.write(`q\0${session}\0${item}`, () =>
+      this.db.run("DELETE FROM queue WHERE session = ? AND item = ?", [session, item]),
+    )
+  }
+
+  requests(session: string): StoredRequests {
+    this.flush()
+    const requests = this.db
+      .query<{ seq: number; data: Uint8Array }, [string]>(
+        "SELECT seq, data FROM requests WHERE session = ? ORDER BY seq",
+      )
+      .all(session)
+      .map((r): StoredRequest => ({ request: decodeAs<Request>("Request", r.data), seq: r.seq }))
+    const pruned = this.db
+      .query<{ seq: number }, [string]>("SELECT seq FROM pruned WHERE session = ?")
+      .get(session)
+    return { requests, prunedSeq: pruned?.seq ?? 0 }
+  }
+
+  putRequest(request: Request, seq: number) {
+    // Encoded here, so a value that doesn't fit its type fails the writer, not a flush with others' writes.
+    const data = encodeAs("Request", request)
+    this.write(`r\0${request.session}\0${request.id}`, () =>
+      this.db.run(
+        "INSERT INTO requests (session, id, seq, data) VALUES (?, ?, ?, ?) ON CONFLICT (session, id) DO UPDATE SET seq = excluded.seq, data = excluded.data",
+        [request.session, request.id, seq, data],
+      ),
+    )
+  }
+
+  pruneRequests(session: string, ids: string[], prunedSeq: number) {
+    for (const id of ids)
+      this.write(`r\0${session}\0${id}`, () =>
+        this.db.run("DELETE FROM requests WHERE session = ? AND id = ?", [session, id]),
+      )
+    this.write(`p\0${session}`, () =>
+      this.db.run(
+        "INSERT INTO pruned (session, seq) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET seq = excluded.seq",
+        [session, prunedSeq],
+      ),
+    )
+  }
+
+  processes(): StoredProcess[] {
+    this.flush()
+    return this.db.query<StoredProcess, []>("SELECT pid, identity, program FROM processes ORDER BY pid").all()
+  }
+
+  putProcess(process: StoredProcess) {
+    this.write(`c\0${process.pid}`, () =>
+      this.db.run(
+        "INSERT INTO processes (pid, identity, program) VALUES (?, ?, ?) ON CONFLICT (pid) DO UPDATE SET identity = excluded.identity, program = excluded.program",
+        [process.pid, process.identity, process.program],
+      ),
+    )
+    // A CLI can outlive a crash that comes before the end of the tick, so this is written now.
+    this.flush()
+  }
+
+  removeProcess(pid: number) {
+    this.write(`c\0${pid}`, () => this.db.run("DELETE FROM processes WHERE pid = ?", [pid]))
   }
 
   close() {
@@ -177,3 +295,20 @@ export class SqliteStore implements Store {
     }
   }
 }
+
+/** A queued prompt as the interface encodes it, which leaves out what a prompt of the queue never has. */
+interface PromptRecord {
+  text: string
+  attachments?: { name: string; contentType: string; data: Uint8Array }[]
+  context?: { uri: string; title?: string; text: string }[]
+}
+
+const promptOf = (r: PromptRecord) => ({
+  text: r.text,
+  attachments: (r.attachments ?? []).map((a) => ({ name: a.name, contentType: a.contentType, data: a.data })),
+  context: (r.context ?? []).map((c) => ({
+    uri: c.uri,
+    ...(c.title ? { title: c.title } : {}),
+    text: c.text,
+  })),
+})

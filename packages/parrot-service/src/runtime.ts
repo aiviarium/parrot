@@ -28,6 +28,7 @@ import type {
   Workspace,
 } from "@aiviarium/parrot-api"
 import { Channel } from "./channel"
+import { reap, recordProcesses } from "./cli-process"
 import { notFound, ParrotError } from "./errors"
 import { newId } from "./ids"
 import type { Provider, ProviderInfo } from "./provider"
@@ -43,6 +44,8 @@ export interface RuntimeOptions {
   log?: (message: string) => void
   /** What git says about a folder; tests replace it. */
   workspace?: (path: string) => Promise<Workspace>
+  /** How long a CLI a crash left behind has to end before it is killed. */
+  reapGraceMs?: number
 }
 
 interface ListWatcher {
@@ -70,6 +73,9 @@ export class Runtime {
   private readonly now: () => Date
   private readonly log: (message: string) => void
   private readonly workspace: (path: string) => Promise<Workspace>
+  private readonly release: () => void
+  /** Resolves when the CLIs a crashed service left behind are gone. */
+  readonly reaped: Promise<void>
 
   constructor(o: RuntimeOptions) {
     this.providers = new Map(o.providers.map((p) => [p.id, p]))
@@ -77,6 +83,15 @@ export class Runtime {
     this.now = o.now ?? (() => new Date())
     this.log = o.log ?? (() => {})
     this.workspace = o.workspace ?? workspaceOf
+    // A CLI that outlived a crash would use quota and ports with nobody to hear it.
+    const stale = reap(this.store.processes(), o.reapGraceMs)
+    for (const pid of stale.pids) this.log(`ended ${pid}, a CLI that the service started before it stopped`)
+    for (const p of this.store.processes()) this.store.removeProcess(p.pid)
+    this.reaped = stale.done
+    this.release = recordProcesses({
+      started: (p) => this.guarded("recording a CLI", () => this.store.putProcess(p)),
+      ended: (pid) => this.guarded("forgetting a CLI", () => this.store.removeProcess(pid)),
+    })
     for (const info of this.store.sessions()) {
       const provider = this.providers.get(info.provider)
       if (!provider) {
@@ -347,6 +362,10 @@ export class Runtime {
     return w.channel
   }
 
+  async resume(id: string): Promise<Session> {
+    return this.session(id).resume()
+  }
+
   async unqueue(ref: ItemRef): Promise<void> {
     await this.session(ref.session).unqueue(ref.item)
   }
@@ -444,7 +463,17 @@ export class Runtime {
     for (const active of this.signingIn.values()) active.abort.abort()
     await Promise.all([...this.sessions.values()].map((s) => s.close()))
     for (const w of this.listWatchers) w.channel.end()
+    this.release()
     this.store.close()
+  }
+
+  /** The ledger must not take a failed write for the end of the CLI it writes about. */
+  private guarded(what: string, fn: () => void) {
+    try {
+      fn()
+    } catch (e) {
+      this.log(`${what} failed: ${messageOf(e)}`)
+    }
   }
 
   // ── inside ──

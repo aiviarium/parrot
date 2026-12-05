@@ -155,6 +155,23 @@ describe("the Claude Code provider", () => {
     expect(m.session).toMatchObject({ live: true, mode: "plan", effort: "high" })
   })
 
+  test("a model the CLI took stays on the session when the mode after it was refused", async () => {
+    const { runtime, cwd } = claude({ FAKE_CLAUDE_REFUSE_MODE: "1" })
+    const s = await runtime.start({ provider: "claude", cwd, model: "default", effort: "low" }, "")
+    const m = watch(runtime, s.id)
+    await m.until((x) => x.session?.model !== undefined, "the session")
+    const refused = await runtime
+      .configure({ session: s.id, model: "fake-fast", mode: "plan", effort: "high" })
+      .then(
+        () => "ok",
+        (e: ParrotError) => e.message,
+      )
+    expect(refused).toContain("the mode is not allowed here")
+    // The model is what the CLI runs with; the mode and the effort, which were never applied, are as before.
+    expect(runtime.get(s.id)).toMatchObject({ model: "fake-fast", effort: "low" })
+    expect(runtime.get(s.id).mode).not.toBe("plan")
+  })
+
   test("a prompt queued behind an effort change reaches the CLI that starts again, not the one that ends", async () => {
     const { runtime, cwd } = claude()
     const s = await runtime.start({ provider: "claude", cwd, effort: "low" }, "")

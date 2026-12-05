@@ -31,6 +31,7 @@ export function parrotHandlers(name: string, runtime: Runtime): HandlerMap {
     "Sessions.remove": (id) => runtime.remove(id),
     "Sessions.history": (q) => runtime.history(q),
     "Sessions.unqueue": (ref) => runtime.unqueue(ref),
+    "Sessions.resume": (id) => runtime.resume(id),
     "Sessions.discover": (q) => runtime.discover(q),
     "Sessions.attach": (input, principal) => runtime.attach(input, principal),
     "Requests.list": (q) => runtime.requests(q),
