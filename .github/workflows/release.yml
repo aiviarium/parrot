@@ -73,6 +73,23 @@ jobs:
       # (scripts/dist.sh).
       - name: Build
         run: scripts/dist.sh
+      # SHA256SUMS.sig: a composite ML-DSA-65 and Ed25519 signature of
+      # SHA256SUMS with the org's release key (sparrow.compat.signatures). The
+      # key is the org secret AIVIARIUM_RELEASE_SIGNING_KEY, which relsign reads
+      # only from the environment. Until it exists, releases go out unsigned
+      # with a warning, and verifiers warn and check the sums alone.
+      # relsign is our own code, pinned to the sparrow tag whose release key
+      # list and signature format the verifiers here embed.
+      - name: Sign
+        env:
+          AIVIARIUM_RELEASE_SIGNING_KEY: ${{ secrets.AIVIARIUM_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$AIVIARIUM_RELEASE_SIGNING_KEY" ]; then
+            echo "::warning::AIVIARIUM_RELEASE_SIGNING_KEY is not set; this release has no SHA256SUMS.sig"
+            exit 0
+          fi
+          go run github.com/aiviarium/sparrow/go/cmd/relsign@v0.3.0 sign dist/SHA256SUMS
+          go run github.com/aiviarium/sparrow/go/cmd/relsign@v0.3.0 verify dist/SHA256SUMS
       - name: The linux/amd64 binary reports the version and the commit
         env:
           VERSION: ${{ needs.verify.outputs.version }}
