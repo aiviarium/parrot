@@ -18,6 +18,17 @@ env:
   BUN_VERSION: 1.4.3
   VALE_VERSION: 3.25.1
 jobs:
+  # The tree in index.heron: the spec heron.lock pins, checked with heron.
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: scripts/spec-check.sh
   # Which areas the change touches. Started by hand, scheduled, or with no base to
   # compare with, every area runs.
   changes:
