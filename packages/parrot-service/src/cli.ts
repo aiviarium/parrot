@@ -33,7 +33,8 @@ Options of serve:
   --state-dir DIR          where sessions are kept (default: $XDG_STATE_HOME/parrot)
   --memory                 keep sessions in memory only
   --max-turns N            turns that run at once on one provider's account, the rest wait in line
-                           (default: $PARROT_MAX_TURNS, or 4)
+                           (default: $PARROT_MAX_TURNS, the feature's
+                           maxTurns on a Rookery host, or 4)
   --provider ID            run this provider; repeat it for several (default: every built-in one: claude, codex, pi,
                            opencode, and every --acp agent)
   --acp ID=COMMAND         add an ACP agent as the provider ID, such as gemini="gemini --experimental-acp"; the
@@ -114,10 +115,12 @@ async function serve(args: string[]) {
   let acp: Provider[]
   let terminals: Provider[]
   let addFake = !!values.fake
+  let hostMaxTurns: number | undefined
   try {
     // On a Rookery host the feature's config adds to the options: rookeryd sets ROOKERY_CONFIG.
     const rookery = rookeryConfig()
     addFake ||= rookery.fake
+    hostMaxTurns = rookery.maxTurns
     acp = (values.acp ?? []).map((spec) => new AcpProvider(acpAgent(spec)))
     terminals = (values.terminal ?? []).map((spec) => new TerminalProvider(terminalAgent(spec), hostLink))
   } catch (e) {
@@ -154,7 +157,9 @@ async function serve(args: string[]) {
     : new SqliteStore(join(stateDir, "parrot.db"), {
         onError: (e) => log(`the database did not take a write, which is tried again: ${e.message}`),
       })
-  const maxTurns = Number(values["max-turns"] ?? process.env.PARROT_MAX_TURNS ?? DEFAULT_MAX_TURNS)
+  const maxTurns = Number(
+    values["max-turns"] ?? process.env.PARROT_MAX_TURNS ?? hostMaxTurns ?? DEFAULT_MAX_TURNS,
+  )
   if (!Number.isInteger(maxTurns) || maxTurns < 1) fail("--max-turns takes a whole number of at least 1")
   const runtime = new Runtime({ providers, store, log, maxTurns })
 

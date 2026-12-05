@@ -49,10 +49,11 @@ Then rookeryd starts the service as the agent account. The service keeps its ses
 | Config | Means |
 | --- | --- |
 | `fake` | Also offer the fake provider. Off by default |
+| `maxTurns` | How many turns run at once on one provider's account, a whole number of at least 1, four by default. The rest wait in line. `--max-turns` and `PARROT_MAX_TURNS` of the service take precedence |
 
 The plugin's folder also holds `parrot.agents.cbor`, the interface document, which `bun run generate` rewrites whenever the interface changes. Rookery stores it with the plugin, and the hub holds it for as long as the plugin is installed and enabled.
 
-A profile sets it as `parrot/service:fake=true`. A source that is a folder, such as the one `webdev -plugin` adds, has no repository to fetch from, and the apply fails saying so.
+A profile sets it as `parrot/service:fake=true` or `parrot/service:maxTurns=2`. A source that is a folder, such as the one `webdev -plugin` adds, has no repository to fetch from, and the apply fails saying so.
 
 Clients find a host's service by the `implements` hash among the host's facets. A host without the feature has none.
 

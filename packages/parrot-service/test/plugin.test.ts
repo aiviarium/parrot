@@ -93,12 +93,22 @@ describe("the Rookery plugin", () => {
 
   test("reads the service feature's config in the service, with a field for each one the feature declares", () => {
     const declared = Object.keys(configFieldsOf("service"))
-    expect(declared).toEqual(["fake"])
+    expect(declared).toEqual(["fake", "maxTurns"])
+    // How many turns run at once is a whole number the admin can set, four by default, and nothing of a version.
+    const turns = configFieldsOf("service").maxTurns!
+    expect(turns.kind).toBe("int")
+    expect(turns.ann?.["rookery.ui.default"]).toBe(4)
     const source = readFileSync(join(import.meta.dir, "../src/rookery-config.ts"), "utf8")
     for (const field of declared) expect(source).toContain(field)
     expect(service?.service?.command.slice(-2)).toEqual(["serve", "--stdio"])
     const config = rookeryConfig({ ROOKERY_CONFIG: JSON.stringify({ fake: true }) })
     expect(config).toEqual({ fake: true })
+    expect(rookeryConfig({ ROOKERY_CONFIG: JSON.stringify({ fake: false, maxTurns: 2 }) })).toEqual({
+      fake: false,
+      maxTurns: 2,
+    })
+    for (const bad of [0, 1.5, -1, "3"])
+      expect(() => rookeryConfig({ ROOKERY_CONFIG: JSON.stringify({ maxTurns: bad }) })).toThrow("maxTurns")
   })
 
   test("declares the agents feature independently of service, with labelled boolean switches and no version pin", () => {

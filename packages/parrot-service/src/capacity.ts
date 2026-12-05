@@ -14,8 +14,8 @@ export const DEFAULT_MAX_TURNS = 4
 export class Capacity {
   private readonly running = new Map<string, Set<Waiter>>()
   private readonly waiting = new Map<string, Waiter[]>()
-  private draining = false
-  private again = false
+  /** For each provider, whether its line is being drained, and whether a turn ended meanwhile. */
+  private readonly draining = new Map<string, { again: boolean }>()
 
   /** `limits` gives the cap of a provider by id, and `fallback` the cap of every other. */
   constructor(
@@ -63,14 +63,16 @@ export class Capacity {
   }
 
   private async drain(provider: string) {
-    if (this.draining) {
-      this.again = true
+    const running = this.draining.get(provider)
+    if (running) {
+      running.again = true
       return
     }
-    this.draining = true
+    const state = { again: false }
+    this.draining.set(provider, state)
     try {
       do {
-        this.again = false
+        state.again = false
         const line = this.line(provider)
         while (line.length && this.set(provider).size < this.limit(provider)) {
           const first = line[0]!
@@ -78,9 +80,9 @@ export class Capacity {
           // A session that paused, stopped or had nothing to send doesn't hold the line up.
           if (!took && line[0] === first) line.shift()
         }
-      } while (this.again)
+      } while (state.again)
     } finally {
-      this.draining = false
+      this.draining.delete(provider)
     }
   }
 

@@ -29,6 +29,11 @@ export default definePlugin({
           help: "Also offer the fake provider, a scripted agent for trying a client with no model.",
           default: false,
         }),
+        maxTurns: ui(t.int, {
+          label: "Turns at once",
+          help: "How many turns run at once on one provider's account, a whole number of at least 1. The rest wait in line, so parallel sessions don't storm an account's limits.",
+          default: 4,
+        }),
       }),
       // One command for every host: the service reads the feature's config from ROOKERY_CONFIG.
       service: {
