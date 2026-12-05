@@ -65,7 +65,7 @@ To release:
 
 1. Set `version` in `rookery-plugin/plugin.json`, run `bun run generate`, and merge that to main.
 2. Tag the merge commit `vX.Y.Z`, or `vX.Y.Z-rc.N` after setting the version to that. `.github/workflows/release.yml` refuses a tag that isn't the plugin's version or isn't on main. It builds `parrot-<os>-<arch>` for linux and darwin on amd64 and arm64 with `scripts/dist.sh`. `release.json` is the linux/amd64 binary's `parrot version --json`. The release holds them with `SHA256SUMS` and a build attestation. A tag with `-rc` is a pre-release.
-3. To rehearse, run `gh workflow run release.yml --ref BRANCH`. It builds everything and uploads `dist` as a workflow artifact. It creates neither a release nor a tag. `scripts/dist.sh` does the same locally.
+3. To rehearse, run `gh workflow run release.yml --ref BRANCH`. It builds everything and uploads `dist` as a workflow artifact. Nothing is published. `scripts/dist.sh` does the same locally.
 
 `PARROT_SERVICE_BIN=dist/parrot-linux-amd64 scripts/test-hub.sh` runs the hub tests against a compiled binary.
 
