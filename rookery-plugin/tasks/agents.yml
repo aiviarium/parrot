@@ -284,3 +284,31 @@
   loop_control:
     loop_var: rookery_agents_cli
     label: "{{ rookery_agents_cli.id }}"
+
+# ---- Terminal templates: a host's terminals start an installed CLI by these, so no client names the commands ----
+- name: Ensure the host's terminal templates folder exists
+  ansible.builtin.file:
+    path: /etc/rookery/templates.d
+    state: directory
+    mode: "0755"
+- name: Add the agent CLIs' terminal templates
+  ansible.builtin.copy:
+    dest: "/etc/rookery/templates.d/parrot-{{ rookery_agents_template.id }}.json"
+    content: "{{ {'name': rookery_agents_template.name, 'command': rookery_agents_template.command} | to_nice_json }}\n"
+    mode: "0644"
+  when: rookery_agents_template.enabled | bool
+  loop: &agent_templates
+    - { id: claude, name: Claude Code, command: [claude], enabled: "{{ rookery_parrot_claude | default(true) }}" }
+    - { id: codex, name: Codex, command: [codex, --no-daemon], enabled: "{{ rookery_parrot_codex | default(true) }}" }
+  loop_control:
+    loop_var: rookery_agents_template
+    label: "{{ rookery_agents_template.id }}"
+- name: Remove the terminal templates of CLIs this feature no longer installs
+  ansible.builtin.file:
+    path: "/etc/rookery/templates.d/parrot-{{ rookery_agents_template.id }}.json"
+    state: absent
+  when: not (rookery_agents_template.enabled | bool)
+  loop: *agent_templates
+  loop_control:
+    loop_var: rookery_agents_template
+    label: "{{ rookery_agents_template.id }}"
