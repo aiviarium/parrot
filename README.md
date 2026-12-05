@@ -20,15 +20,15 @@ bun packages/parrot-service/src/cli.ts serve --fake \
   --hub wss://hub.example.net/sparrow/ws --node parrot.studio --credential-file ~/.config/parrot/link
 ```
 
-The hub must know the node `parrot.studio` and the link credential in that file, and hold the interface document that `parrot interface` writes. [Getting started](docs/quick-start.md) sets up a local hub and calls the service from TypeScript.
+The hub must know the node `parrot.studio` and the link credential in that file, and hold the interface document that `parrot interface` writes. [Getting started](https://aiviarium.helight.dev/parrot/learn/quick-start/) sets up a local hub and calls the service from TypeScript.
 
 ## Documentation
 
-The documentation is at [parrot.helight.dev](https://parrot.helight.dev/). The pages are the Markdown files in [docs](docs/README.md), which also read here.
+The documentation is at [aiviarium.helight.dev/parrot](https://aiviarium.helight.dev/parrot/), built with the spec from [aiviarium/specs](https://github.com/aiviarium/specs) (`parrot/`).
 
-- [Concepts](docs/concepts.md) covers the service, providers, sessions, turns, items and requests.
-- [Items and events](docs/items.md) covers what a session holds and how a client follows it.
-- [On Rookery hosts](docs/rookery.md) says how the Rookery plugin runs the service on a host.
+- [Concepts](https://aiviarium.helight.dev/parrot/learn/concepts/) covers the service, providers, sessions, turns, items and requests.
+- [Items and events](https://aiviarium.helight.dev/parrot/learn/items/) covers what a session holds and how a client follows it.
+- [On Rookery hosts](https://aiviarium.helight.dev/parrot/learn/on-rookery/) says how the Rookery plugin runs the service on a host.
 - [The interface](docs/reference/interface.md) lists every method and type of `parrot.agents@1`.
 
 ## What is in it

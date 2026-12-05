@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Parrot docs have moved</title>
+<link rel="canonical" href="https://aiviarium.helight.dev/parrot/">
+<meta http-equiv="refresh" content="0; url=https://aiviarium.helight.dev/parrot/">
+<script>
+  // The same page at the new address: /docs/concepts becomes
+  // /parrot/learn/concepts/. The pages that moved are mapped one by one.
+  var moved = {
+    "": "/parrot/",
+    "llms.txt": "/parrot/llms.txt",
+    "llms-full.txt": "/parrot/llms.txt",
+    "docs": "/parrot/learn/overview/",
+    "docs/providers": "/parrot/learn/providers/overview/",
+    "docs/claude-code": "/parrot/learn/providers/claude-code/",
+    "docs/codex": "/parrot/learn/providers/codex/",
+    "docs/pi": "/parrot/learn/providers/pi/",
+    "docs/opencode": "/parrot/learn/providers/opencode/",
+    "docs/acp": "/parrot/learn/providers/acp/",
+    "docs/rookery": "/parrot/learn/on-rookery/",
+    "docs/reference/interface": "https://github.com/aiviarium/parrot/blob/main/docs/reference/interface.md"
+  };
+  var path = location.pathname.replace(/^\/+|\/+$/g, "");
+  // On github.io the site is under /parrot/.
+  if (location.hostname.slice(-10) === ".github.io") path = path.replace(/^parrot(\/|$)/, "");
+  // The plain Markdown copies, /md/<page>, went with the pages.
+  path = path.replace(/^md(\/|$)/, "docs$1").replace(/\.md$/, "");
+  var to = moved[path];
+  if (to === undefined) {
+    to = path.indexOf("docs/") === 0 ? "/parrot/learn/" + path.slice(5) + "/" : "/parrot/";
+  }
+  if (to.charAt(0) === "/") to = "https://aiviarium.helight.dev" + to;
+  location.replace(to + location.hash);
+</script>
+</head>
+<body>
+<p>Parrot's docs are at <a href="https://aiviarium.helight.dev/parrot/">aiviarium.helight.dev/parrot</a>.</p>
+</body>
+</html>

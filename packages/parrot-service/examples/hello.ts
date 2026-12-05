@@ -1,4 +1,4 @@
-// Starts a session with the fake provider through a hub and prints what streams in, as in docs/quick-start.md.
+// Starts a session with the fake provider through a hub and prints what streams in, as in the quick start (https://aiviarium.helight.dev/parrot/learn/quick-start/).
 // PARROT_HUB and PARROT_TOKEN name another hub and a person's token on it.
 import { AgentsClient, agentsFacets, type Event } from "@aiviarium/parrot-api"
 import { connectWebSocket, Session } from "@aiviarium/sparrow"
